@@ -1,0 +1,26 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Node / Web
+node_modules/
+web/dist/
+web/src/wasm-pkg/
+web/.vite/
+*.tsbuildinfo
+
+# Local env & secrets
+.env
+.env.*
+!.env.example
+/data/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Local test output
+test-results/

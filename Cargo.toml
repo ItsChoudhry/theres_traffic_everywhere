@@ -1,0 +1,8 @@
+[workspace]
+members = ["crates/bus-engine", "crates/bus-server"]
+resolver = "2"
+
+[profile.release]
+# Optimize WASM binary size while staying fast for BFS/Best-First solving
+opt-level = "s"
+lto = true

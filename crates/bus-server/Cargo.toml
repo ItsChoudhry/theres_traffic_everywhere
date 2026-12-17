@@ -1,0 +1,25 @@
+[package]
+name = "bus-server"
+version = "0.1.0"
+edition = "2024"
+description = "Self-hosted Axum + SQLite persistence sync server & SPA host for There's Traffic Everywhere"
+
+[dependencies]
+axum = "0.8"
+base64 = "0.22"
+hex = "0.4"
+http = "1"
+rand = "0.8"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+time = { version = "0.3", features = ["formatting", "parsing"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["cors", "fs", "limit", "set-header", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+http-body-util = "0.1"

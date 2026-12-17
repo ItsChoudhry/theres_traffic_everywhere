@@ -1,0 +1,274 @@
+{
+  "schemaVersion": 1,
+  "id": "level-02",
+  "order": 2,
+  "title": "Jumbo Commute",
+  "difficulty": "easy",
+  "biomeTheme": "city",
+  "trackShape": "oval",
+  "grid": {
+    "width": 8,
+    "height": 7
+  },
+  "bayCount": 3,
+  "maxExtraBays": 4,
+  "loopCapacity": 128,
+  "blockedBays": [],
+  "walls": [],
+  "garages": [],
+  "vehicles": [
+    {
+      "id": "v1",
+      "kind": "coach",
+      "color": "red",
+      "x": 6,
+      "y": 0,
+      "direction": "S"
+    },
+    {
+      "id": "v2",
+      "kind": "bus",
+      "color": "blue",
+      "x": 2,
+      "y": 0,
+      "direction": "W"
+    },
+    {
+      "id": "v3",
+      "kind": "bus",
+      "color": "cyan",
+      "x": 2,
+      "y": 1,
+      "direction": "W"
+    },
+    {
+      "id": "v4",
+      "kind": "van",
+      "color": "yellow",
+      "x": 4,
+      "y": 6,
+      "direction": "W"
+    },
+    {
+      "id": "v5",
+      "kind": "van",
+      "color": "green",
+      "x": 2,
+      "y": 4,
+      "direction": "E"
+    },
+    {
+      "id": "v6",
+      "kind": "van",
+      "color": "red",
+      "x": 1,
+      "y": 3,
+      "direction": "S"
+    },
+    {
+      "id": "v7",
+      "kind": "car",
+      "color": "blue",
+      "x": 7,
+      "y": 0,
+      "direction": "S"
+    },
+    {
+      "id": "v8",
+      "kind": "car",
+      "color": "cyan",
+      "x": 2,
+      "y": 5,
+      "direction": "W"
+    },
+    {
+      "id": "v9",
+      "kind": "car",
+      "color": "yellow",
+      "x": 1,
+      "y": 0,
+      "direction": "S"
+    },
+    {
+      "id": "v10",
+      "kind": "car",
+      "color": "green",
+      "x": 5,
+      "y": 4,
+      "direction": "E"
+    },
+    {
+      "id": "v11",
+      "kind": "car",
+      "color": "red",
+      "x": 7,
+      "y": 4,
+      "direction": "S"
+    },
+    {
+      "id": "v12",
+      "kind": "car",
+      "color": "blue",
+      "x": 0,
+      "y": 3,
+      "direction": "S"
+    },
+    {
+      "id": "v13",
+      "kind": "car",
+      "color": "cyan",
+      "x": 5,
+      "y": 1,
+      "direction": "N"
+    },
+    {
+      "id": "v14",
+      "kind": "car",
+      "color": "yellow",
+      "x": 4,
+      "y": 5,
+      "direction": "E"
+    },
+    {
+      "id": "v15",
+      "kind": "car",
+      "color": "green",
+      "x": 0,
+      "y": 0,
+      "direction": "S"
+    },
+    {
+      "id": "v16",
+      "kind": "car",
+      "color": "red",
+      "x": 3,
+      "y": 2,
+      "direction": "E"
+    },
+    {
+      "id": "v17",
+      "kind": "car",
+      "color": "blue",
+      "x": 3,
+      "y": 3,
+      "direction": "W"
+    },
+    {
+      "id": "v18",
+      "kind": "car",
+      "color": "cyan",
+      "x": 1,
+      "y": 2,
+      "direction": "W"
+    },
+    {
+      "id": "v19",
+      "kind": "car",
+      "color": "yellow",
+      "x": 7,
+      "y": 2,
+      "direction": "S"
+    },
+    {
+      "id": "v20",
+      "kind": "car",
+      "color": "green",
+      "x": 0,
+      "y": 5,
+      "direction": "S"
+    },
+    {
+      "id": "v21",
+      "kind": "car",
+      "color": "red",
+      "x": 2,
+      "y": 6,
+      "direction": "W"
+    }
+  ],
+  "passengerRuns": [
+    {
+      "color": "red",
+      "count": 24
+    },
+    {
+      "color": "green",
+      "count": 24
+    },
+    {
+      "color": "cyan",
+      "count": 8
+    },
+    {
+      "color": "yellow",
+      "count": 8
+    },
+    {
+      "color": "cyan",
+      "count": 8
+    },
+    {
+      "color": "yellow",
+      "count": 16
+    },
+    {
+      "color": "blue",
+      "count": 8
+    },
+    {
+      "color": "green",
+      "count": 8
+    },
+    {
+      "color": "cyan",
+      "count": 8
+    },
+    {
+      "color": "blue",
+      "count": 8
+    },
+    {
+      "color": "green",
+      "count": 8
+    },
+    {
+      "color": "blue",
+      "count": 12
+    },
+    {
+      "color": "cyan",
+      "count": 24
+    },
+    {
+      "color": "blue",
+      "count": 8
+    },
+    {
+      "color": "red",
+      "count": 8
+    },
+    {
+      "color": "yellow",
+      "count": 16
+    },
+    {
+      "color": "red",
+      "count": 40
+    },
+    {
+      "color": "blue",
+      "count": 12
+    },
+    {
+      "color": "red",
+      "count": 8
+    }
+  ],
+  "boosters": {
+    "extraBay": 4,
+    "sortQueue": 99,
+    "airLift": 99,
+    "shuffle": 99
+  },
+  "regionTheme": "east_asia"
+}
