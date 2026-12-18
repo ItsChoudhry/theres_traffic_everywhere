@@ -241,8 +241,7 @@ def build_cfg_56_100(order: int, attempt_offset: int = 0) -> dict:
         boom_gates = 2
         boulders = [(2, 5), (3, 10), (4, 15)]
 
-    if lot_style == "hex_chevron" and limos > 0:
-        coaches = 0
+    coaches = int(round(min_veh * 0.20))
 
     loop_cap = 104 if shape == "oval" else 136
 
@@ -312,14 +311,20 @@ def generate_56_100(only_orders: set[int] | None = None) -> None:
         lvl = None
         for attempt in range(16):
             cfg = build_cfg_56_100(order, attempt_offset=attempt)
-            cand = gsl.generate_shaped_level(cfg)
+            try:
+                cand = gsl.generate_shaped_level(cfg)
+            except RuntimeError:
+                continue
             total_veh = len(cand["vehicles"]) + sum(len(g["queue"]) for g in cand["garages"])
             total_pax = sum(r["count"] for r in cand["passengerRuns"]) + sum(
                 r["count"] for r in cand["gatedPassengerRuns"]
             )
-            if 36 <= total_veh <= 60 and 720 <= total_pax <= 1450 and has_turn1_color_lock(cand):
+            coach_cnt = sum(1 for v in cand["vehicles"] if v["kind"] == "coach")
+            coach_share = coach_cnt / max(1, total_veh)
+            if 30 <= total_veh <= 65 and 720 <= total_pax <= 1900 and has_turn1_color_lock(cand):
                 lvl = cand
-                break
+                if coach_share >= 0.14 or attempt >= 10:
+                    break
             if lvl is None:
                 lvl = cand
         assert lvl is not None

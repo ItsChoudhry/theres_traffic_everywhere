@@ -579,7 +579,7 @@ def build_star_pinwheel_slots(w, h, arms, rings, rng, target_limos=0, target_coa
         ang = round(theta + 90) % 360
         for r_idx, pr in enumerate(petal_radii):
             want_limo = r_idx == 1 and limos_placed < target_limos
-            want_coach = r_idx == 2 and coaches_placed < target_coaches
+            want_coach = r_idx >= 1 and coaches_placed < target_coaches
             if want_limo:
                 kind = "limo"
             elif want_coach:
@@ -782,6 +782,9 @@ def build_hex_chevron_slots(w, h, target_buses, rng, target_limos=0, target_coac
                             try_add(cx0 + ox, cy0 + sign * dy, ang, "car")
                 else:
                     want_bus = buses_placed < target_buses and row_k <= 2 and i % 3 == 1
+                    if prefer_bigger and coaches_placed < target_coaches:
+                        if try_add(cx0 + ox, cy0 + sign * dy, ang, "coach"):
+                            continue
                     kind = "bus" if want_bus else "car"
                     if not try_add(cx0 + ox, cy0 + sign * dy, ang, kind) and kind == "bus":
                         try_add(cx0 + ox, cy0 + sign * dy, ang, "car")
@@ -909,6 +912,9 @@ def build_windmill_pinwheel_slots(w, h, target_buses, rng, target_limos=0, targe
     for wx, ang in ((0.52, 270), (w - 0.52, 90)):
         y_cur = 1.75
         while y_cur <= h - 1.75:
+            if prefer_bigger and coaches_placed < target_coaches and y_cur <= h - 3.0 and try_add(wx, y_cur, ang, "coach"):
+                y_cur += 3.85
+                continue
             if prefer_bigger and y_cur <= h - 2.4:
                 k = "bus" if (buses_placed < target_buses and rng.random() < 0.55) else "van"
             else:
@@ -1039,6 +1045,9 @@ def build_twin_columns_cap_slots(w, h, target_buses, rng, target_limos=0, target
         y_cur = 1.95
         while y_cur <= h - 1.95:
             if prefer_bigger:
+                if coaches_placed < target_coaches and y_cur + 1.9 <= h - 1.15 and try_add(wx, y_cur, 90, "coach"):
+                    y_cur += 3.85
+                    continue
                 k = "bus" if (buses_placed < target_buses and ci % 2 == 0 and y_cur + 1.45 <= h - 1.15) else ("van" if y_cur + 1.25 <= h - 1.15 else "car")
                 if try_add(wx, y_cur, 90, k):
                     y_cur += 2.95 if k == "bus" else (2.40 if k == "van" else 1.90)
@@ -1176,6 +1185,31 @@ def generate_shaped_level(cfg):
         raise RuntimeError(f"Could not generate valid peelable layout for {cfg['id']} ({shape_style})")
 
     vehicles = best_vehicles
+
+    # 0. On Lv 50+, promote non-overlapping buses/vans/cars into 40-seat Coaches up to want_coaches (~20%)
+    if order_num >= 50 and want_coaches > 0:
+        cur_coaches = sum(1 for v in vehicles if v["kind"] == "coach")
+        if cur_coaches < want_coaches:
+            veh_obbs = [make_obb(v["cx"], v["cy"], v["angle"], v["kind"]) for v in vehicles]
+            cands = [i for i, v in enumerate(vehicles) if v["kind"] in ("bus", "van", "car")]
+            rng.shuffle(cands)
+            cands.sort(key=lambda i: 0 if vehicles[i]["kind"] == "bus" else (1 if vehicles[i]["kind"] == "van" else 2))
+            for i in cands:
+                if cur_coaches >= want_coaches:
+                    break
+                v = vehicles[i]
+                orig_kind = v["kind"]
+                cand = make_obb(v["cx"], v["cy"], v["angle"], "coach")
+                if not obb_in_bounds(cand, w, h, pad=0.18):
+                    continue
+                if any(obb_overlap(cand, veh_obbs[j], margin=-0.02) for j in range(len(vehicles)) if j != i):
+                    continue
+                v["kind"] = "coach"
+                if peel_order(vehicles) is None:
+                    v["kind"] = orig_kind
+                else:
+                    veh_obbs[i] = cand
+                    cur_coaches += 1
 
     # 1. Convert buses (on Lv 3-10) or promote non-overlapping cars into larger Vans/Buses/Coaches
     if want_vans > 0:
@@ -2016,9 +2050,11 @@ def main():
         limos = 2 if order in (50, 51, 53, 55) else (1 if order in LIMO_LEVELS else 0)
         coaches = (
             0
-            if (lot_style == "hex_chevron" and (limos > 0 or order == 30))
+            if (lot_style == "hex_chevron" and (limos > 0 or order == 30) and order < 50)
             else (3 if limos > 0 else (4 if order >= 36 else 3))
         )
+        if order >= 50:
+            coaches = max(coaches, int(round(min_veh * 0.20)))
         ambulances = 2 if order in (46, 52, 55) else (1 if order in AMBULANCE_LEVELS else 0)
         vans = 20 if order >= 41 else (17 if order >= 31 else 15)
         garages = 2 if (order in GARAGE_LEVELS and order >= 30) else 0
