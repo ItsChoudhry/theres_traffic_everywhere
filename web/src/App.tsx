@@ -38,8 +38,10 @@ import { LevelSelectSheet } from './ui/LevelSelectSheet';
 import { MainMenu } from './ui/MainMenu';
 import { computeBayGrade, OutcomeModal } from './ui/OutcomeModal';
 import { SettingsSheet } from './ui/SettingsSheet';
+import { WelcomeSyncModal } from './ui/WelcomeSyncModal';
 
 const defaultRepository: ProgressRepository = createDefaultRepository();
+const WELCOME_SYNC_DISMISSED_KEY = 'tte_welcome_sync_dismissed';
 
 export interface AppProps {
   repository?: ProgressRepository;
@@ -89,6 +91,7 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
     displayName: null,
   });
   const [syncBusy, setSyncBusy] = useState(false);
+  const [welcomeSyncOpen, setWelcomeSyncOpen] = useState(false);
 
   const toastTimerRef = useRef<number | null>(null);
   const outcomeFallbackRef = useRef<number | null>(null);
@@ -118,7 +121,20 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
     let cancelled = false;
     if (repository.supportsCloudSync?.()) {
       void repository.getAuthSession().then((session) => {
-        if (!cancelled) setAuthSession(session);
+        if (cancelled) return;
+        setAuthSession(session);
+        if (!session.authenticated) {
+          try {
+            const params = new URLSearchParams(window.location.search);
+            const isDebugOrPlay = params.has('debug') || params.has('play');
+            const dismissed = window.localStorage.getItem(WELCOME_SYNC_DISMISSED_KEY) === '1';
+            if (!isDebugOrPlay && !dismissed) {
+              setWelcomeSyncOpen(true);
+            }
+          } catch {
+            // Ignore storage access errors
+          }
+        }
       });
     }
 
@@ -617,6 +633,50 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
     deadlockProbeClientRef.current?.cancelPendingHint();
     persistActiveSession(currentLevel, previous, nextHistory);
   }, [history, currentLevel, persistActiveSession]);
+
+  const dismissWelcomeSync = useCallback(() => {
+    setWelcomeSyncOpen(false);
+    try {
+      window.localStorage.setItem(WELCOME_SYNC_DISMISSED_KEY, '1');
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const handleRegister = useCallback(
+    async (name: string, pin: string) => {
+      if (!repository.register) return;
+      setSyncBusy(true);
+      try {
+        const res = await repository.register(name, pin);
+        setAuthSession(res.session);
+        setProgress(res.progress);
+        dismissWelcomeSync();
+        showToast(`Welcome, ${res.session.displayName ?? name}! Progress saved.`);
+      } finally {
+        setSyncBusy(false);
+      }
+    },
+    [repository, dismissWelcomeSync, showToast],
+  );
+
+  const handleLogin = useCallback(
+    async (name: string, pin: string) => {
+      if (!repository.login) return;
+      setSyncBusy(true);
+      try {
+        const res = await repository.login(name, pin);
+        setAuthSession(res.session);
+        setProgress(res.progress);
+        soundEngine.setEnabled(res.progress.settings.soundEnabled);
+        dismissWelcomeSync();
+        showToast(`Welcome back, ${res.session.displayName ?? name}!`);
+      } finally {
+        setSyncBusy(false);
+      }
+    },
+    [repository, dismissWelcomeSync, showToast],
+  );
 
   const handleUpdateSettings = useCallback(
     (patch: Partial<PlayerSettings>) => {
@@ -1123,31 +1183,8 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
           authSession={authSession}
           syncStatus={syncStatus}
           syncBusy={syncBusy}
-          onRegister={async (name: string, pin: string) => {
-            if (!repository.register) return;
-            setSyncBusy(true);
-            try {
-              const res = await repository.register(name, pin);
-              setAuthSession(res.session);
-              setProgress(res.progress);
-              showToast(`Welcome, ${res.session.displayName ?? name}! Progress saved.`);
-            } finally {
-              setSyncBusy(false);
-            }
-          }}
-          onLogin={async (name: string, pin: string) => {
-            if (!repository.login) return;
-            setSyncBusy(true);
-            try {
-              const res = await repository.login(name, pin);
-              setAuthSession(res.session);
-              setProgress(res.progress);
-              soundEngine.setEnabled(res.progress.settings.soundEnabled);
-              showToast(`Welcome back, ${res.session.displayName ?? name}!`);
-            } finally {
-              setSyncBusy(false);
-            }
-          }}
+          onRegister={handleRegister}
+          onLogin={handleLogin}
           onChangePin={async (currentPin: string, newPin: string) => {
             if (!repository.changePin) return;
             setSyncBusy(true);
@@ -1185,6 +1222,20 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
           onOpenLevels={() => setLevelSheetOpen(true)}
           onGoMainMenu={() => setScreen('menu')}
           onClose={() => setSettingsOpen(false)}
+        />
+
+        <WelcomeSyncModal
+          open={
+            welcomeSyncOpen &&
+            screen === 'menu' &&
+            !settingsOpen &&
+            !levelSheetOpen &&
+            !authSession.authenticated
+          }
+          busy={syncBusy}
+          onRegister={handleRegister}
+          onLogin={handleLogin}
+          onDismiss={dismissWelcomeSync}
         />
       </main>
     </div>

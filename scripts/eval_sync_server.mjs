@@ -64,6 +64,21 @@ try {
     args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
   });
 
+  // Device 0: Clean first-time visit (no ?debug=1) -> Welcome Sync popup appears once, "Maybe later" hides it
+  const ctx0 = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  const page0 = await ctx0.newPage();
+  await page0.goto(`${BASE_URL}/`, { waitUntil: 'domcontentloaded' });
+  const welcomeDialog = page0.locator('[role="dialog"][aria-label="Save Your Progress"]');
+  await welcomeDialog.waitFor({ state: 'visible', timeout: 20000 });
+  await page0.screenshot({ path: `${OUT_DIR}/00_welcome_sync_modal.png` });
+  await page0.click('button:has-text("Maybe later")');
+  await welcomeDialog.waitFor({ state: 'hidden', timeout: 5000 });
+  await page0.reload({ waitUntil: 'domcontentloaded' });
+  await page0.waitForSelector('button:has-text("Play")', { timeout: 20000 });
+  await page0.waitForTimeout(400);
+  assert((await welcomeDialog.count()) === 0, 'Welcome modal should stay dismissed after Maybe later');
+  await ctx0.close();
+
   // Device 1: Create account "Sarah" + PIN "2468"
   const ctx1 = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
   const page1 = await ctx1.newPage();

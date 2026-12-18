@@ -1156,6 +1156,32 @@ body,
   color: #be123c;
 }
 
+.modal-card--sync {
+  max-width: 360px;
+}
+
+.sync-form--modal {
+  margin-top: 14px;
+  gap: 10px;
+  text-align: left;
+}
+
+.sync-form--modal .modal-actions {
+  margin-top: 4px;
+}
+
+.sync-later-btn {
+  margin-top: 6px;
+  min-height: 44px;
+  padding: 6px 14px;
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font-size: 0.84rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
 .sync-signout-btn {
   min-height: 44px;
   padding: 6px 10px;
