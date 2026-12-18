@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LevelTimer } from './levelTimer';
+import { formatClock, LevelTimer } from './levelTimer';
 
 describe('LevelTimer', () => {
   it('stays idle until started and ignores resume before start', () => {
@@ -52,5 +52,14 @@ describe('LevelTimer', () => {
     expect(timer.isStarted()).toBe(false);
     expect(timer.getElapsedMs()).toBe(0);
     expect(timer.finishSeconds()).toBe(1); // minimum 1s display
+  });
+
+  it('formats live clock strings cleanly', () => {
+    expect(formatClock(0)).toBe('0:00');
+    expect(formatClock(5)).toBe('0:05');
+    expect(formatClock(65)).toBe('1:05');
+    expect(formatClock(612)).toBe('10:12');
+    expect(formatClock(3665)).toBe('1:01:05');
+    expect(formatClock(-4)).toBe('0:00');
   });
 });

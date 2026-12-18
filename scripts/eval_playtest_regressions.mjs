@@ -118,7 +118,7 @@ try {
   }
   const lv28AmbulancePromptOk = ambModalLatencyMs !== null && ambModalLatencyMs < 1500;
 
-  // 4. Level 1: completion timer starts on first move, pauses while tab is hidden, resumes, and renders on Clear modal
+  // 4. Level 1: live HUD timer starts on first move, pauses & resumes via HUD button AND tab visibility, and renders on Clear modal
   await page.evaluate(() => window.__trafficEverywhere.startLevel('level-01'));
   await page.waitForFunction(() => window.__trafficEverywhere?.levelId === 'level-01', { timeout: 10000 });
   await page.evaluate(() => window.__trafficEverywhere.setSpeed(2));
@@ -128,19 +128,34 @@ try {
   // First move starts timer
   await page.evaluate((id) => window.__trafficEverywhere.dispatchVehicle(id), sol1.moves[0]);
   await page.waitForFunction(() => window.__trafficEverywhere.moveCount >= 1, { timeout: 4000 });
-  await sleep(1100);
+  await sleep(1200);
+  await page.screenshot({ path: path.join(OUT_DIR, 'lv01_hud_timer.png') });
+  const hudBeforePause = await page.locator('.hud-timer-text').textContent();
 
-  // Simulate backgrounding the tab for 3.5s (timer must pause and exclude this window)
+  // Click HUD pause button -> Paused overlay must appear & freeze timer for 2.5s
+  await page.locator('.hud-timer-pill').click();
+  await page.waitForFunction(() => document.body.innerText.includes('Paused'), { timeout: 3000 });
+  const pauseStartClock = await page.locator('.pause-clock').textContent();
+  await sleep(200);
+  await page.screenshot({ path: path.join(OUT_DIR, 'lv01_paused_modal.png') });
+  await sleep(2300);
+  const pauseEndClock = await page.locator('.pause-clock').textContent();
+
+  // Click Resume button
+  await page.getByRole('button', { name: 'Resume', exact: true }).click();
+  await page.waitForFunction(() => !document.body.innerText.includes('Paused'), { timeout: 3000 });
+
+  // Also simulate backgrounding the tab for 2.0s (timer must exclude this too)
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  await sleep(3500);
+  await sleep(2000);
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  await sleep(600);
+  await sleep(400);
 
   // Finish remaining moves promptly
   for (let i = 1; i < sol1.moves.length; i++) {
@@ -163,11 +178,14 @@ try {
   });
   const secMatch = displayedTimeText?.match(/^(\d+)s$/);
   const displayedSec = secMatch ? Number(secMatch[1]) : null;
-  // Wall clock is >= 5.2s (1.1s + 3.5s paused + 0.6s + dispatches); paused time excluded => displayedSec should be 1..3s
+  // Wall clock includes 2.5s manual pause + 2.0s hidden-tab pause (= 4.5s paused); displayedSec must exclude it
   const lv01TimerPauseResumeOk =
+    Boolean(hudBeforePause) &&
+    Boolean(pauseStartClock) &&
+    pauseStartClock === pauseEndClock &&
     displayedSec !== null &&
     displayedSec >= 1 &&
-    displayedSec * 1000 < wallMsAtWin - 2000;
+    displayedSec * 1000 < wallMsAtWin - 3000;
 
   const ok =
     errors.length === 0 &&

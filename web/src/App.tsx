@@ -7,7 +7,7 @@ import type {
   SimulationEvent,
 } from './engine/types';
 import { DeadlockProbeClient } from './engine/deadlockProbeClient';
-import { LevelTimer } from './engine/levelTimer';
+import { formatClock, LevelTimer } from './engine/levelTimer';
 import { loadWasmEngine } from './engine/wasmEngine';
 import {
   CAMPAIGN_LEVELS,
@@ -106,6 +106,8 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
   const [confirmRestartOpen, setConfirmRestartOpen] = useState(false);
   const [unsolvableLocked, setUnsolvableLocked] = useState(false);
   const [outcomeReady, setOutcomeReady] = useState(false);
+  const [manualPaused, setManualPaused] = useState(false);
+  const [displayedSeconds, setDisplayedSeconds] = useState(0);
   const [completionSeconds, setCompletionSeconds] = useState<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [hintVehicleId, setHintVehicleId] = useState<string | null>(null);
@@ -140,19 +142,46 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
     }, 1700);
   }, []);
 
-  // Pause the completion timer whenever the tab is hidden or the player returns to the menu.
+  // Pause the completion timer whenever manually paused, tab is hidden, or in the menu.
   useEffect(() => {
     const syncTimer = () => {
       const shouldRun =
         screen === 'playing' &&
         !document.hidden &&
+        !manualPaused &&
         gameState?.status === 'playing';
       levelTimerRef.current.sync(shouldRun);
+      const secs = Math.floor(levelTimerRef.current.getElapsedMs() / 1000);
+      setDisplayedSeconds((prev) => (prev === secs ? prev : secs));
     };
     syncTimer();
     document.addEventListener('visibilitychange', syncTimer);
     return () => document.removeEventListener('visibilitychange', syncTimer);
-  }, [screen, gameState?.status]);
+  }, [screen, manualPaused, gameState?.status]);
+
+  // Tick the visible HUD clock while actively playing and unpaused.
+  useEffect(() => {
+    if (screen !== 'playing' || manualPaused || gameState?.status !== 'playing') {
+      return;
+    }
+    const id = window.setInterval(() => {
+      const secs = Math.floor(levelTimerRef.current.getElapsedMs() / 1000);
+      setDisplayedSeconds((prev) => (prev === secs ? prev : secs));
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [screen, manualPaused, gameState?.status]);
+
+  // Allow pressing Escape to resume from manual pause.
+  useEffect(() => {
+    if (!manualPaused) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setManualPaused(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [manualPaused]);
 
   // Subscribe to write-through sync status & load current session cookie if present
   useEffect(() => {
@@ -342,6 +371,8 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
       setEventTick((n) => n + 1);
       setUnsolvableLocked(false);
       setOutcomeReady(false);
+      setManualPaused(false);
+      setDisplayedSeconds(0);
       setCompletionSeconds(null);
       levelTimerRef.current.reset();
       setConfirmRestartOpen(false);
@@ -437,6 +468,8 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
       setEventTick((n) => n + 1);
       setUnsolvableLocked(false);
       setOutcomeReady(false);
+      setManualPaused(false);
+      setDisplayedSeconds(0);
       setCompletionSeconds(null);
       levelTimerRef.current.reset();
       setHintVehicleId(null);
@@ -522,10 +555,16 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
 
       if (result.state.status === 'playing') {
         levelTimerRef.current.start();
+        setManualPaused(false);
       } else if (result.state.status === 'won') {
-        setCompletionSeconds(levelTimerRef.current.finishSeconds());
+        const finalSecs = levelTimerRef.current.finishSeconds();
+        setDisplayedSeconds(finalSecs);
+        setCompletionSeconds(finalSecs);
+        setManualPaused(false);
       } else if (result.state.status === 'lost') {
         levelTimerRef.current.pause();
+        setDisplayedSeconds(Math.floor(levelTimerRef.current.getElapsedMs() / 1000));
+        setManualPaused(false);
       }
 
       const nextHistory = [...history, gameState];
@@ -618,10 +657,27 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
 
   const handleTapVehicle = useCallback(
     (vehicleId: string) => {
+      if (manualPaused) return;
       dispatchAction({ type: 'DISPATCH_VEHICLE', vehicleId });
     },
-    [dispatchAction],
+    [dispatchAction, manualPaused],
   );
+
+  const handleTogglePause = useCallback(() => {
+    if (!gameState || gameState.status !== 'playing') return;
+    soundEngine.unlockSync();
+    soundEngine.playUiClick('confirm');
+    setManualPaused((prev) => {
+      const next = !prev;
+      if (next) {
+        levelTimerRef.current.pause();
+      } else {
+        levelTimerRef.current.resume();
+      }
+      setDisplayedSeconds(Math.floor(levelTimerRef.current.getElapsedMs() / 1000));
+      return next;
+    });
+  }, [gameState]);
 
   const handleAnimationsIdle = useCallback(() => {
     if (!gameState) return;
@@ -1027,49 +1083,74 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
                 {speedMultiplier}x
               </button>
 
-              <button
-                type="button"
-                className="hud-level-title"
-                onClick={() => {
-                  soundEngine.unlockSync();
-                  setLevelSheetOpen(true);
-                }}
-                aria-label={
-                  isDailyLevel
-                    ? `Daily Challenge ${currentDailyLabel}: ${currentLevel.title}`
-                    : `Level ${currentLevel.order}: ${currentLevel.title}`
-                }
-              >
-                {isDailyLevel ? (
-                  <>
-                    <span className="hud-diff-tag hud-diff-tag--daily">1 TRY</span>
-                    <span>DAILY · {currentDailyLabel}</span>
-                  </>
-                ) : (
-                  <>
-                    {(currentLevel.difficulty === 'easy' ||
-                      currentLevel.difficulty === 'hard' ||
-                      currentLevel.difficulty === 'expert') && (
-                      <span
-                        className={`hud-diff-tag ${
-                          currentLevel.difficulty === 'expert'
-                            ? 'hud-diff-tag--super'
+              <div className="hud-center">
+                <button
+                  type="button"
+                  className="hud-level-title"
+                  onClick={() => {
+                    soundEngine.unlockSync();
+                    setLevelSheetOpen(true);
+                  }}
+                  aria-label={
+                    isDailyLevel
+                      ? `Daily Challenge ${currentDailyLabel}: ${currentLevel.title}`
+                      : `Level ${currentLevel.order}: ${currentLevel.title}`
+                  }
+                >
+                  {isDailyLevel ? (
+                    <>
+                      <span className="hud-diff-tag hud-diff-tag--daily">1 TRY</span>
+                      <span>DAILY · {currentDailyLabel}</span>
+                    </>
+                  ) : (
+                    <>
+                      {(currentLevel.difficulty === 'easy' ||
+                        currentLevel.difficulty === 'hard' ||
+                        currentLevel.difficulty === 'expert') && (
+                        <span
+                          className={`hud-diff-tag ${
+                            currentLevel.difficulty === 'expert'
+                              ? 'hud-diff-tag--super'
+                              : currentLevel.difficulty === 'hard'
+                                ? 'hud-diff-tag--hard'
+                                : 'hud-diff-tag--easy'
+                          }`}
+                        >
+                          {currentLevel.difficulty === 'expert'
+                            ? 'SUPER HARD'
                             : currentLevel.difficulty === 'hard'
-                              ? 'hud-diff-tag--hard'
-                              : 'hud-diff-tag--easy'
-                        }`}
-                      >
-                        {currentLevel.difficulty === 'expert'
-                          ? 'SUPER HARD'
-                          : currentLevel.difficulty === 'hard'
-                            ? 'HARD'
-                            : 'EASY'}
-                      </span>
-                    )}
-                    <span>LEVEL {currentLevel.order}</span>
-                  </>
-                )}
-              </button>
+                              ? 'HARD'
+                              : 'EASY'}
+                        </span>
+                      )}
+                      <span>LEVEL {currentLevel.order}</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className={`hud-timer-pill${manualPaused ? ' hud-timer-pill--paused' : ''}`}
+                  onClick={handleTogglePause}
+                  aria-label={
+                    manualPaused
+                      ? `Resume timer (${formatClock(displayedSeconds)})`
+                      : `Pause timer (${formatClock(displayedSeconds)})`
+                  }
+                  aria-pressed={manualPaused}
+                >
+                  {manualPaused ? (
+                    <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
+                      <path d="M4 2.5L13.5 8L4 13.5V2.5Z" fill="currentColor" />
+                    </svg>
+                  ) : (
+                    <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
+                      <rect x="3.2" y="2.5" width="3.4" height="11" rx="1" fill="currentColor" />
+                      <rect x="9.4" y="2.5" width="3.4" height="11" rx="1" fill="currentColor" />
+                    </svg>
+                  )}
+                  <span className="hud-timer-text">{formatClock(displayedSeconds)}</span>
+                </button>
+              </div>
 
               <button
                 type="button"
@@ -1162,6 +1243,50 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
                       onClick={() => setConfirmRestartOpen(false)}
                     >
                       Cancel
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {manualPaused && gameState.status === 'playing' && !outcomeReady && (
+              <div
+                className="modal-backdrop modal-backdrop--pause"
+                role="dialog"
+                aria-modal="true"
+                aria-label="Game Paused"
+              >
+                <div className="modal-card">
+                  <div className="modal-emoji modal-emoji--pause" aria-hidden="true">
+                    <svg width="24" height="24" viewBox="0 0 16 16">
+                      <rect x="3" y="2.5" width="3.5" height="11" rx="1" fill="currentColor" />
+                      <rect x="9.5" y="2.5" width="3.5" height="11" rx="1" fill="currentColor" />
+                    </svg>
+                  </div>
+                  <h2 className="modal-title">Paused</h2>
+                  <p className="modal-subtitle">
+                    {isDailyLevel
+                      ? `Daily · ${currentDailyLabel}`
+                      : `Level ${currentLevel.order} · ${currentLevel.title}`}
+                  </p>
+                  <div className="pause-clock">{formatClock(displayedSeconds)}</div>
+                  <div className="modal-actions">
+                    <button
+                      type="button"
+                      className="modal-btn modal-btn--primary"
+                      onClick={handleTogglePause}
+                    >
+                      Resume
+                    </button>
+                    <button
+                      type="button"
+                      className="modal-btn modal-btn--secondary"
+                      onClick={() => {
+                        setManualPaused(false);
+                        setScreen('menu');
+                      }}
+                    >
+                      Back to Menu
                     </button>
                   </div>
                 </div>

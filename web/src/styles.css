@@ -440,10 +440,45 @@ body,
   max-width: 780px;
   margin: 0 auto;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   pointer-events: none;
   z-index: 15;
+}
+
+.hud-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  pointer-events: none;
+}
+
+.hud-timer-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.92);
+  background: rgba(15, 23, 42, 0.68);
+  color: #ffffff;
+  font-family: 'Fredoka', 'Nunito', 'Arial Rounded MT Bold', system-ui, sans-serif;
+  font-size: 0.84rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  box-shadow: 0 3px 8px rgba(15, 23, 42, 0.28);
+  cursor: pointer;
+}
+
+.hud-timer-pill--paused {
+  background: rgba(234, 88, 12, 0.9);
+}
+
+.hud-timer-text {
+  line-height: 1;
 }
 
 .hud-level-title {
@@ -559,7 +594,7 @@ body,
 /* Floating VIP Banner / Toast */
 .hud-banner-slot {
   position: absolute;
-  top: calc(max(10px, env(safe-area-inset-top, 10px)) + 56px);
+  top: calc(max(10px, env(safe-area-inset-top, 10px)) + 86px);
   left: 12px;
   right: 12px;
   display: flex;
@@ -1294,6 +1329,30 @@ body,
   align-items: center;
   justify-content: center;
   padding: 20px;
+}
+
+.modal-backdrop--pause {
+  background: rgba(15, 23, 42, 0.62);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.modal-emoji--pause {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #e0f2fe;
+  border-color: #38bdf8;
+  color: #0369a1;
+}
+
+.pause-clock {
+  font-family: 'Fredoka', 'Nunito', 'Arial Rounded MT Bold', system-ui, sans-serif;
+  font-size: 2rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: #0f172a;
+  margin: 4px 0 18px;
 }
 
 .modal-card {

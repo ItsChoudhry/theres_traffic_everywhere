@@ -1,4 +1,18 @@
 /**
+ * Formats an elapsed duration as a live clock string (e.g. `0:00`, `1:05`, `1:02:05`).
+ */
+export function formatClock(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+/**
  * Pause-aware elapsed timer for a single level attempt.
  * Starts on the first move, pauses while hidden/in-menu/lost, and resumes cleanly.
  */
