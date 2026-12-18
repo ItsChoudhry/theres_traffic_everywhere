@@ -32,6 +32,14 @@ const TRACK_SHAPES: [TrackShape; 10] = [
 
 const BIOMES: [BiomeTheme; 3] = [BiomeTheme::City, BiomeTheme::Meadow, BiomeTheme::Sunset];
 
+fn loop_capacity_for_shape(track_shape: TrackShape, available_pax: usize) -> usize {
+    let target: usize = match track_shape {
+        TrackShape::Oval => 104,
+        _ => 136,
+    };
+    (target.min(available_pax).max(32) / 4) * 4
+}
+
 const STANDARD_COLORS: [ColorId; 9] = [
     ColorId::Red,
     ColorId::Blue,
@@ -473,7 +481,7 @@ fn build_candidate(
     // smoothly solvable without boosters:
     // 1) Start with 12-16 passengers of an interior-heavy color (not Depth-0 if available)
     // 2) Follow with interleaved 8-16 passenger chunks across active colors so Depth-0 & Depth-1
-    //    vehicles can board within the 72-passenger circulating loop.
+    //    vehicles can board within the circulating loop.
     let mut color_list: Vec<(ColorId, u16)> = total_color_seats.into_iter().collect();
     color_list.sort_by_key(|&(c, _)| {
         let d0 = *depth0_color_seats.get(&c).unwrap_or(&0);
@@ -482,7 +490,6 @@ fn build_candidate(
     });
 
     let total_pax: u16 = color_list.iter().map(|&(_, s)| s).sum();
-    let loop_capacity: usize = 72.min(total_pax as usize).max(32);
 
     // Optional feeder boom gate (~50% of candidates)
     let mut feeder_gates = Vec::new();
@@ -510,6 +517,9 @@ fn build_candidate(
         }
     }
 
+    let main_pax: usize = color_list.iter().map(|&(_, s)| s as usize).sum();
+    let loop_capacity = loop_capacity_for_shape(track_shape, main_pax);
+
     // Interleave runs in chunks of 8 or 16 (exact multiples of 4) starting with interior lock
     let mut remaining: Vec<(ColorId, u16)> = color_list;
     if let Some((first_c, first_rem)) = remaining.first_mut() {
@@ -523,7 +533,7 @@ fn build_candidate(
         }
     }
     remaining.retain(|&(_, rem)| rem > 0);
-    // Rotate so Depth-0 colors appear next in the 72-seat loop
+    // Rotate so Depth-0 colors appear next in the circulating loop
     if remaining.len() > 1 {
         remaining.rotate_left(1);
     }
@@ -799,7 +809,10 @@ fn curated_fallback_level(level_order: u32, entropy_seed: Option<u64>) -> LevelD
         track_shape,
         biome_theme,
         region_theme: Some(region),
-        loop_capacity: 72,
+        loop_capacity: loop_capacity_for_shape(
+            track_shape,
+            passenger_runs.iter().map(|r| r.count as usize).sum(),
+        ),
         blocked_bays: vec![BlockedBayDefinition {
             bay_index: bay_count - 1,
             clears_after_departures: 4,

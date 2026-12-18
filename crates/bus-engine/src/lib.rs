@@ -1708,6 +1708,18 @@ mod tests {
                 "order {order} total_vehicles={total_vehicles} outside 36..=54"
             );
 
+            let main_pax: usize = lvl.passenger_runs.iter().map(|r| r.count as usize).sum();
+            let target_loop_cap: usize = match lvl.track_shape {
+                TrackShape::Oval => 104,
+                _ => 136,
+            };
+            let expected_loop_cap = (target_loop_cap.min(main_pax).max(32) / 4) * 4;
+            assert_eq!(
+                lvl.loop_capacity, expected_loop_cap,
+                "endless {order} ({:?}) loop_capacity mismatch",
+                lvl.track_shape
+            );
+
             assert_eq!(
                 lvl.boosters.extra_bay as usize, lvl.max_extra_bays,
                 "endless {order} must grant extra_bay == max_extra_bays"
@@ -1792,6 +1804,17 @@ mod tests {
             let lvl = generate_daily_level(ymd);
             assert_eq!(lvl.id, format!("daily-2026-12-{day:02}"));
             assert_eq!(lvl.order, 0);
+            let main_pax: usize = lvl.passenger_runs.iter().map(|r| r.count as usize).sum();
+            let target_loop_cap: usize = match lvl.track_shape {
+                TrackShape::Oval => 104,
+                _ => 136,
+            };
+            let expected_loop_cap = (target_loop_cap.min(main_pax).max(32) / 4) * 4;
+            assert_eq!(
+                lvl.loop_capacity, expected_loop_cap,
+                "daily {ymd} ({:?}) loop_capacity mismatch",
+                lvl.track_shape
+            );
             assert_eq!(
                 lvl.boosters.extra_bay as usize, lvl.max_extra_bays,
                 "daily {ymd} must grant extra_bay == max_extra_bays"
