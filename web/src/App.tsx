@@ -11,11 +11,13 @@ import { formatClock, LevelTimer } from './engine/levelTimer';
 import { loadWasmEngine } from './engine/wasmEngine';
 import {
   CAMPAIGN_LEVELS,
+  FIRST_CAMPAIGN_LEVEL,
   dateKeyToYmd,
   formatDailyShortLabel,
   getLevelById,
   getNextLevelId,
   getTodayUtcDateKey,
+  loadLevelById,
   parseDailyDateKey,
   parseEndlessOrder,
   registerDailyLevel,
@@ -93,7 +95,7 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
   const [progress, setProgress] = useState<PlayerProgress>(() =>
     createDefaultProgress(CAMPAIGN_LEVELS[0].id),
   );
-  const [currentLevel, setCurrentLevel] = useState<LevelDefinition>(CAMPAIGN_LEVELS[0]);
+  const [currentLevel, setCurrentLevel] = useState<LevelDefinition>(FIRST_CAMPAIGN_LEVEL);
   const [gameState, setGameState] = useState<GameState | null>(null);
   const [history, setHistory] = useState<GameState[]>([]);
 
@@ -280,7 +282,8 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
           }
         }
 
-        const targetLevel = getLevelById(resolvedLevelId);
+        const targetLevel = await loadLevelById(resolvedLevelId);
+        if (cancelled) return;
         setEngine(loadedEngine);
         setProgress(savedProgress);
         soundEngine.setEnabled(savedProgress.settings.soundEnabled);
@@ -423,7 +426,9 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
         }
         return;
       }
-      activateLevel(existing, openGameScreen);
+      const loaded = await loadLevelById(levelId);
+      if (startRequestIdRef.current !== reqId) return;
+      activateLevel(loaded, openGameScreen);
     },
     [engine, activateLevel, showToast],
   );
@@ -826,7 +831,7 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
     if (screen === 'playing') {
       startLevel(firstId, true);
     } else if (engine) {
-      const lvl = getLevelById(firstId);
+      const lvl = FIRST_CAMPAIGN_LEVEL;
       setCurrentLevel(lvl);
       const fresh = engine.initLevel(lvl);
       setGameState(fresh);

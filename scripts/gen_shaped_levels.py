@@ -1701,6 +1701,190 @@ def build_radial_swirl_slots(w, h, rng, target_limos=0, target_coaches=0):
     return slots
 
 
+SILHOUETTE_TRANSFORMS = ["id", "rot90", "rot180", "rot270", "flip_x", "flip_y", "diag_t", "anti_t"]
+SILHOUETTE_TRANSFORMS_RECT = ["id", "rot180", "flip_x", "flip_y"]
+SILHOUETTE_CUTOUTS = [
+    "none",
+    "hollow_diamond",
+    "hollow_square",
+    "hollow_circle",
+    "twin_side_notch",
+    "twin_tb_notch",
+    "corner_chamfer",
+    "corner_bites",
+    "waist_h",
+    "waist_v",
+    "cross_slit",
+    "diag_corners",
+    "arch_bottom",
+    "twin_eyes",
+    "step_corners",
+]
+PROC_SILHOUETTES = [
+    "proc_octagon",
+    "proc_superellipse",
+    "proc_plus_cross",
+    "proc_shield",
+    "proc_arch_dome",
+    "proc_hex_plate",
+    "proc_ring_donut",
+    "proc_h_frame",
+]
+ALL_BASE_SILHOUETTES = [
+    "diamond_45", "true_heart", "mixed_diagonal", "star_pinwheel", "hex_chevron",
+    "tilted_parquet_30", "windmill_pinwheel", "twin_columns_cap", "hourglass_bowtie",
+    "mystery_vault", "pillar_fortress", "quilt_bastion",
+    "x_cross", "butterfly_spine", "chevron_crown", "same_color_core",
+    "twin_garage_wall", "staggered_weave", "diag_ortho_split", "radial_swirl",
+] + PROC_SILHOUETTES
+
+
+def silhouette_variant_for_order(order_num, w, h, attempt_offset=0, lock_top=False, is_showcase=False):
+    """Deterministically assign a unique (transform, cutout) pair via coprime strides."""
+    if is_showcase and attempt_offset == 0:
+        return "id", "none"
+    if lock_top:
+        t_pool = ["id", "flip_x"]
+    elif w == h:
+        t_pool = SILHOUETTE_TRANSFORMS
+    else:
+        t_pool = SILHOUETTE_TRANSFORMS_RECT
+    c_pool = [c for c in SILHOUETTE_CUTOUTS if c != "none"]
+    k = order_num * 37 + attempt_offset * 13
+    t_name = t_pool[k % len(t_pool)]
+    c_name = c_pool[(order_num * 5 + attempt_offset * 7 + (order_num // 28) * 3) % len(c_pool)]
+    return t_name, c_name
+
+
+def _cutout_excludes(nx, ny, cutout_name):
+    anx, any_ = abs(nx), abs(ny)
+    if cutout_name == "none":
+        return False
+    if cutout_name == "hollow_diamond":
+        return (anx + any_) < 0.34
+    if cutout_name == "hollow_square":
+        return max(anx, any_) < 0.28
+    if cutout_name == "hollow_circle":
+        return (nx * nx + ny * ny) < 0.115
+    if cutout_name == "twin_side_notch":
+        return anx > 0.62 and any_ < 0.28
+    if cutout_name == "twin_tb_notch":
+        return any_ > 0.62 and anx < 0.28
+    if cutout_name == "corner_chamfer":
+        return (anx + any_) > 1.38
+    if cutout_name == "corner_bites":
+        return anx > 0.58 and any_ > 0.58
+    if cutout_name == "waist_h":
+        return any_ < 0.22 and anx > 0.48
+    if cutout_name == "waist_v":
+        return anx < 0.22 and any_ > 0.48
+    if cutout_name == "cross_slit":
+        return (anx < 0.13 and any_ < 0.58) or (any_ < 0.13 and anx < 0.58)
+    if cutout_name == "diag_corners":
+        return (nx * ny) > 0.34
+    if cutout_name == "arch_bottom":
+        return ny > 0.48 and anx < 0.36
+    if cutout_name == "twin_eyes":
+        return (((anx - 0.36) / 0.16) ** 2 + (ny / 0.22) ** 2) < 1.0
+    if cutout_name == "step_corners":
+        return (anx > 0.66 and any_ > 0.42) or (any_ > 0.66 and anx > 0.42)
+    return False
+
+
+def apply_silhouette_transform_and_cutout(slots, w, h, transform_name, cutout_name, min_keep=24, protect_top=False):
+    """Apply an exact D4 symmetry transform and an optional symmetric void cutout to candidate slots."""
+    cx0, cy0 = w * 0.5, h * 0.5
+    inv_x, inv_y = 1.0 / max(1.0, cx0), 1.0 / max(1.0, cy0)
+    if transform_name == "id":
+        transformed = list(slots)
+    else:
+        if w != h and transform_name in ("rot90", "rot270", "diag_t", "anti_t"):
+            transform_name = "flip_x"
+        transformed = []
+        for cx, cy, ang, kind in slots:
+            dx, dy = cx - cx0, cy - cy0
+            if transform_name == "rot90":
+                nx, ny, na = cx0 - dy, cy0 + dx, (ang + 90) % 360
+            elif transform_name == "rot180":
+                nx, ny, na = cx0 - dx, cy0 - dy, (ang + 180) % 360
+            elif transform_name == "rot270":
+                nx, ny, na = cx0 + dy, cy0 - dx, (ang + 270) % 360
+            elif transform_name == "flip_x":
+                nx, ny, na = cx0 - dx, cy0 + dy, (180 - ang) % 360
+            elif transform_name == "flip_y":
+                nx, ny, na = cx0 + dx, cy0 - dy, (-ang) % 360
+            elif transform_name == "diag_t":
+                nx, ny, na = cx0 + dy, cy0 + dx, (90 - ang) % 360
+            else:  # anti_t
+                nx, ny, na = cx0 - dy, cy0 - dx, (270 - ang) % 360
+            if obb_in_bounds(make_obb(nx, ny, na, kind), w, h, pad=0.14):
+                transformed.append((nx, ny, na, kind))
+        if len(transformed) < min_keep:
+            transformed = list(slots)
+
+    if cutout_name and cutout_name != "none":
+        carved = []
+        for cx, cy, ang, kind in transformed:
+            nx, ny = (cx - cx0) * inv_x, (cy - cy0) * inv_y
+            if protect_top and ny < -0.48:
+                carved.append((cx, cy, ang, kind))
+            elif not _cutout_excludes(nx, ny, cutout_name):
+                carved.append((cx, cy, ang, kind))
+        if len(carved) >= min_keep:
+            return carved
+    return transformed
+
+
+def build_procedural_contour_slots(style, w, h, cfg, rng, want_limos=0, want_coaches=0, want_vans=0):
+    """Build one of 8 parametric world-space outer contours filled with a rotated local parking grid."""
+    grid_angles = (0, 30, 45, 60)
+    ang = grid_angles[(cfg["order"] * 3 + cfg["seed"]) % len(grid_angles)]
+    rad = math.radians(ang)
+    ca, sa = math.cos(rad), math.sin(rad)
+    lw = int(round(w * (1.28 if ang in (30, 45, 60) else 1.02)))
+
+    def mask_fn(nu, nv, lu, lv):
+        wx = nu * ca - nv * sa
+        wy = nu * sa + nv * ca
+        ax, ay = abs(wx), abs(wy)
+        if style == "proc_octagon":
+            return ax <= 0.96 and ay <= 0.96 and (ax + ay) <= 1.44
+        if style == "proc_superellipse":
+            return (ax ** 2.6 + ay ** 2.6) <= 1.04
+        if style == "proc_plus_cross":
+            return ax <= 0.56 or ay <= 0.56
+        if style == "proc_shield":
+            if wy < -0.78 and ax < 0.24:
+                return False
+            if wy > 0.28 and ax > (1.18 - wy * 0.72):
+                return False
+            return ax <= 0.94 and ay <= 0.96
+        if style == "proc_arch_dome":
+            if wy > 0.42 and ax < 0.34:
+                return False
+            if wy < 0.0:
+                return (wx * wx + (wy / 0.92) ** 2) <= 0.98
+            return ax <= 0.94 and wy <= 0.96
+        if style == "proc_hex_plate":
+            return ay <= 0.90 and (ax * 0.866 + ay * 0.5) <= 0.90
+        if style == "proc_ring_donut":
+            r2 = wx * wx + wy * wy
+            return 0.14 <= r2 <= 1.02
+        # proc_h_frame
+        return ax >= 0.40 or ay <= 0.30
+
+    return build_rotated_grid_slots(
+        w, h, lw, lw, ang,
+        mask_fn=mask_fn,
+        target_buses=cfg["buses"],
+        rng=rng,
+        spacing=0.94 if ang in (30, 45, 60) else 0.96,
+        target_limos=want_limos,
+        target_coaches=want_coaches,
+        target_vans=want_vans,
+    )
+
+
 def generate_shaped_level(cfg):
     rng = random.Random(cfg["seed"])
     w, h = cfg["w"], cfg["h"]
@@ -1796,8 +1980,24 @@ def generate_shaped_level(cfg):
             arms = 5 if order_num % 2 == 1 else 6
             rings = 3 if w >= 12 else 2
             slots = build_star_pinwheel_slots(w, h, arms, rings, sub_rng, target_limos=want_limos, target_coaches=want_coaches, prefer_bigger=order_num >= 11)
+        elif shape_style in PROC_SILHOUETTES:
+            slots = build_procedural_contour_slots(
+                shape_style, w, h, cfg, sub_rng,
+                want_limos=want_limos,
+                want_coaches=want_coaches,
+                want_vans=want_vans if order_num >= 11 else 0,
+            )
         else:
             slots = build_hex_chevron_slots(w, h, cfg["buses"], sub_rng, target_limos=want_limos, target_coaches=want_coaches, prefer_bigger=order_num >= 11)
+
+        s_transform = cfg.get("silhouette_transform", "id")
+        s_cutout = cfg.get("silhouette_cutout", "none")
+        if s_transform != "id" or s_cutout != "none":
+            slots = apply_silhouette_transform_and_cutout(
+                slots, w, h, s_transform, s_cutout,
+                min_keep=max(24, int(target_min_veh * 0.78)),
+                protect_top=(shape_style == "twin_garage_wall"),
+            )
 
         if len(slots) < 16:
             continue
@@ -1899,7 +2099,7 @@ def generate_shaped_level(cfg):
     if want_wide_tunnel:
         try:
             veh_obbs = [make_obb(v["cx"], v["cy"], v["angle"], v["kind"]) for v in vehicles]
-            wide_depth = min(g_depth, 4)
+            wide_depth = 5 if order_num == 100 else min(g_depth, 4)
             placed_wide = False
             for n_lanes in (4, 3):
                 if placed_wide:
@@ -3400,13 +3600,43 @@ def main():
         elif order == 38:
             title = "Crossing Gate Bypass"
 
+        # Option A debut schedule for Lv 21-55: brown @ 25 (10 colors), bidirectional @ 35, navy @ 45 (11 colors), pull_pins @ 55
+        if order >= 45:
+            colors = 11
+        elif order >= 25:
+            colors = 10
+        bidir_21_55 = 0.0
+        if order >= 35:
+            bidir_21_55 = 0.18 if order == 35 else round(0.12 + ((order - 35) / 20.0) * 0.05, 2)
+        pins_21_55 = 1 if order == 55 else 0
+
+        # Rotate all 28 base silhouettes across Lv 21-55 while preserving iconic showcase floors
+        showcase_21_55 = {
+            23: "true_heart",
+            25: "chevron_crown",
+            30: "twin_garage_wall",
+            35: "mystery_vault",
+            42: "pillar_fortress",
+            45: "butterfly_spine",
+            50: "quilt_bastion",
+            55: "same_color_core",
+        }
+        lot_21_55 = showcase_21_55.get(order, ALL_BASE_SILHOUETTES[(order - 21) % len(ALL_BASE_SILHOUETTES)])
+        s_trans, s_cut = silhouette_variant_for_order(
+            order, w, h, attempt_offset=0,
+            lock_top=(lot_21_55 == "twin_garage_wall"),
+            is_showcase=(order in showcase_21_55),
+        )
+
         cfg = {
             "order": order,
             "id": level_id,
             "title": title,
             "difficulty": diff,
             "biome": biome,
-            "lot": lot_style,
+            "lot": lot_21_55,
+            "silhouette_transform": s_trans,
+            "silhouette_cutout": s_cut,
             "shape": TRACK_SHAPES[(order - 1) % len(TRACK_SHAPES)],
             "w": w,
             "h": h,
@@ -3424,6 +3654,8 @@ def main():
             "boom_gates": boom_gates,
             "boulders": boulders,
             "chains": 2 if order in (50, 53, 55) else (1 if order in (32, 35, 42, 46, 54) else 0),
+            "bidirectional_frac": bidir_21_55,
+            "pull_pins": pins_21_55,
             "min_veh": min_veh,
             "seed": 2100 + order * 137,
         }

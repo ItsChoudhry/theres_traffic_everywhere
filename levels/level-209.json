@@ -85,8 +85,7 @@
         "yMilli": 1050,
         "angleDeg": 30
       },
-      "mystery": false,
-      "bidirectional": true
+      "mystery": false
     },
     {
       "id": "v6",
@@ -100,12 +99,13 @@
         "yMilli": 1050,
         "angleDeg": 150
       },
-      "mystery": false
+      "mystery": false,
+      "bidirectional": true
     },
     {
       "id": "v7",
-      "kind": "bus",
-      "color": "orange",
+      "kind": "fireTruck",
+      "color": "red",
       "x": 1,
       "y": 1,
       "direction": "W",
@@ -189,7 +189,6 @@
         "angleDeg": 150
       },
       "mystery": false,
-      "bidirectional": true,
       "fogged": true
     },
     {
@@ -204,7 +203,8 @@
         "yMilli": 3290,
         "angleDeg": 30
       },
-      "mystery": true
+      "mystery": true,
+      "bidirectional": true
     },
     {
       "id": "v14",
@@ -535,79 +535,35 @@
     },
     {
       "color": "purple",
-      "count": 16
-    },
-    {
-      "color": "cyan",
-      "count": 40
-    },
-    {
-      "color": "brown",
-      "count": 40
-    },
-    {
-      "color": "pink",
-      "count": 52
-    },
-    {
-      "color": "teal",
-      "count": 56
-    },
-    {
-      "color": "navy",
-      "count": 56
-    },
-    {
-      "color": "purple",
-      "count": 12
-    },
-    {
-      "color": "yellow",
-      "count": 16
-    },
-    {
-      "color": "green",
-      "count": 8
-    },
-    {
-      "color": "orange",
-      "count": 12
-    },
-    {
-      "color": "purple",
       "count": 32
     },
     {
-      "color": "pink",
-      "count": 12
+      "color": "cyan",
+      "count": 32
     },
     {
       "color": "brown",
-      "count": 16
+      "count": 40
+    },
+    {
+      "color": "pink",
+      "count": 40
     },
     {
       "color": "teal",
-      "count": 12
+      "count": 56
     },
     {
-      "color": "brown",
-      "count": 16
+      "color": "navy",
+      "count": 56
     },
     {
       "color": "purple",
       "count": 12
     },
     {
-      "color": "cyan",
+      "color": "yellow",
       "count": 16
-    },
-    {
-      "color": "navy",
-      "count": 12
-    },
-    {
-      "color": "cyan",
-      "count": 8
     },
     {
       "color": "green",
@@ -615,42 +571,98 @@
     },
     {
       "color": "cyan",
-      "count": 16
+      "count": 8
+    },
+    {
+      "color": "pink",
+      "count": 12
+    },
+    {
+      "color": "brown",
+      "count": 24
+    },
+    {
+      "color": "cyan",
+      "count": 32
+    },
+    {
+      "color": "teal",
+      "count": 12
     },
     {
       "color": "yellow",
+      "count": 8
+    },
+    {
+      "color": "purple",
+      "count": 12
+    },
+    {
+      "color": "orange",
+      "count": 16
+    },
+    {
+      "color": "navy",
+      "count": 12
+    },
+    {
+      "color": "pink",
+      "count": 8
+    },
+    {
+      "color": "green",
+      "count": 8
+    },
+    {
+      "color": "teal",
+      "count": 16
+    },
+    {
+      "color": "purple",
       "count": 8
     }
   ],
   "feederGates": [
     {
       "arm": "right",
-      "unlockAfterBoarded": 484
+      "unlockAfterBoarded": 480
     }
   ],
   "gatedPassengerRuns": [
     {
-      "color": "purple",
+      "color": "brown",
       "count": 8
     },
     {
-      "color": "orange",
-      "count": 28
+      "color": "purple",
+      "count": 16
     },
     {
       "color": "pink",
-      "count": 8
+      "count": 12
     },
     {
       "color": "purple",
       "count": 8
     },
     {
-      "color": "teal",
-      "count": 28
+      "color": "brown",
+      "count": 12
     },
     {
       "color": "orange",
+      "count": 16
+    },
+    {
+      "color": "teal",
+      "count": 12
+    },
+    {
+      "color": "pink",
+      "count": 16
+    },
+    {
+      "color": "yellow",
       "count": 8
     },
     {
@@ -662,23 +674,19 @@
       "count": 12
     },
     {
-      "color": "brown",
-      "count": 12
-    },
-    {
-      "color": "pink",
-      "count": 16
-    },
-    {
-      "color": "cyan",
+      "color": "lavender",
       "count": 8
     },
     {
-      "color": "lavender",
+      "color": "pink",
+      "count": 20
+    },
+    {
+      "color": "cyan",
       "count": 16
     },
     {
-      "color": "pink",
+      "color": "brown",
       "count": 12
     },
     {
@@ -686,24 +694,12 @@
       "count": 16
     },
     {
-      "color": "brown",
-      "count": 12
-    },
-    {
-      "color": "yellow",
-      "count": 8
-    },
-    {
-      "color": "pink",
-      "count": 8
-    },
-    {
-      "color": "orange",
-      "count": 8
-    },
-    {
       "color": "pink",
       "count": 12
+    },
+    {
+      "color": "lavender",
+      "count": 8
     },
     {
       "color": "orange",
@@ -783,6 +779,17 @@
           "mystery": false
         }
       ]
+    }
+  ],
+  "clamps": [
+    {
+      "id": "clamp_1",
+      "targetVehicleIds": [
+        "v25",
+        "v27",
+        "v31"
+      ],
+      "remainingDepartures": 8
     }
   ],
   "regionTheme": "middle_east"

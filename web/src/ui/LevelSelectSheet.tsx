@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import type { LevelDefinition } from '../engine/types';
-import { parseEndlessOrder } from '../levels/campaign';
+import { type CampaignLevelMeta, parseEndlessOrder } from '../levels/campaign';
 import type { BayGrade, LevelRecord } from '../persistence/types';
 import {
   getRegionForLevelOrder,
@@ -11,7 +10,7 @@ import {
 
 interface LevelSelectSheetProps {
   open: boolean;
-  levels: LevelDefinition[];
+  levels: CampaignLevelMeta[];
   currentLevelId: string;
   records: Record<string, LevelRecord>;
   onSelectLevel: (levelId: string) => void;
@@ -29,7 +28,7 @@ interface TourLegGroup {
   key: string;
   regionId: RegionThemeId;
   label: string;
-  items: LevelDefinition[];
+  items: CampaignLevelMeta[];
 }
 
 export const LevelSelectSheet: React.FC<LevelSelectSheetProps> = ({

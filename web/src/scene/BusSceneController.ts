@@ -1350,7 +1350,7 @@ export class BusSceneController {
 
   private applyGraphicsQualitySettings(): void {
     const dpr = window.devicePixelRatio || 1;
-    const pixelRatio = this.graphicsQuality === 'low' ? 1.0 : Math.min(dpr, 2.5);
+    const pixelRatio = this.graphicsQuality === 'low' ? 1.0 : Math.min(dpr, 2.0);
     this.renderer.setPixelRatio(pixelRatio);
     (
       assetLibrary as unknown as { setRetroLowMode?: (v: boolean) => void }
@@ -1482,10 +1482,10 @@ export class BusSceneController {
 
     if (forceFullRebuild) {
       this.clearGroup(this.lotGroup);
-      this.clearGroup(this.wideCanopiesGroup);
-      this.clearGroup(this.liftPlatformsGroup);
-      this.clearGroup(this.pullPinsGroup);
-      this.clearGroup(this.clampsGroup);
+      this.clearGroupDisposeGeometries(this.wideCanopiesGroup);
+      this.clearGroupDisposeGeometries(this.liftPlatformsGroup);
+      this.clearGroupDisposeGeometries(this.pullPinsGroup);
+      this.clearGroupDisposeGeometries(this.clampsGroup);
       this.clearInstancedVehicles();
       this.lotVehicleMeshes.clear();
       this.lotVehicleSignatures.clear();
@@ -3379,10 +3379,10 @@ export class BusSceneController {
     this.wideCanopySig = '';
     this.liftPlatformsSig = '';
     this.clampsSig = '';
-    this.clearGroup(this.wideCanopiesGroup);
-    this.clearGroup(this.liftPlatformsGroup);
-    this.clearGroup(this.pullPinsGroup);
-    this.clearGroup(this.clampsGroup);
+    this.clearGroupDisposeGeometries(this.wideCanopiesGroup);
+    this.clearGroupDisposeGeometries(this.liftPlatformsGroup);
+    this.clearGroupDisposeGeometries(this.pullPinsGroup);
+    this.clearGroupDisposeGeometries(this.clampsGroup);
     this.hadTurnAnims = false;
     this.idleSettleTimer = 0;
     this.vfx.clear();
@@ -3398,6 +3398,16 @@ export class BusSceneController {
     while (group.children.length > 0) {
       group.remove(group.children[0]);
     }
+  }
+
+  /** Clear a group whose child meshes own freshly created (non-shared) geometries, keeping shared materials alive. */
+  private clearGroupDisposeGeometries(group: THREE.Group): void {
+    group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.geometry) {
+        obj.geometry.dispose();
+      }
+    });
+    this.clearGroup(group);
   }
 
   private getClampBadgeMaterial(count: number): THREE.SpriteMaterial {
@@ -3429,7 +3439,7 @@ export class BusSceneController {
     const nextSig = `${sigParts.sort().join('|')}|${cellSize.toFixed(4)}`;
     if (nextSig === this.wideCanopySig) return;
     this.wideCanopySig = nextSig;
-    this.clearGroup(this.wideCanopiesGroup);
+    this.clearGroupDisposeGeometries(this.wideCanopiesGroup);
     if (sigParts.length === 0) return;
 
     if (!this.canopyBeamMat) {
@@ -3493,7 +3503,7 @@ export class BusSceneController {
       .join('|')}|${cellSize.toFixed(4)}`;
     if (nextSig === this.liftPlatformsSig) return;
     this.liftPlatformsSig = nextSig;
-    this.clearGroup(this.liftPlatformsGroup);
+    this.clearGroupDisposeGeometries(this.liftPlatformsGroup);
     if (activeLifts.length === 0) return;
 
     if (!this.liftPadMat) {
@@ -3700,7 +3710,7 @@ export class BusSceneController {
     const nextSig = `${sigParts.join('|')}|${cellSize.toFixed(4)}`;
     if (nextSig === this.clampsSig) return;
     this.clampsSig = nextSig;
-    this.clearGroup(this.clampsGroup);
+    this.clearGroupDisposeGeometries(this.clampsGroup);
     if (activeClamps.length === 0) return;
 
     if (!this.clampHubMat) {

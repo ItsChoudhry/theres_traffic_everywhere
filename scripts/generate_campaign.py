@@ -67,34 +67,40 @@ ALL_LOT_STYLES = [
     "staggered_weave",
     "diag_ortho_split",
     "radial_swirl",
+    # 8 parametric procedural outer-contour silhouettes (28 base total)
+    "proc_octagon",
+    "proc_superellipse",
+    "proc_plus_cross",
+    "proc_shield",
+    "proc_arch_dome",
+    "proc_hex_plate",
+    "proc_ring_donut",
+    "proc_h_frame",
 ]
 
 SHOWCASE_LOT_STYLES = {
     60: "mystery_vault",
-    64: "pillar_fortress",
-    68: "quilt_bastion",
-    72: "mystery_vault",
+    65: "proc_hex_plate",
+    70: "x_cross",
     76: "pillar_fortress",
-    80: "staggered_weave",
+    80: "butterfly_spine",
     84: "mystery_vault",
-    88: "pillar_fortress",
-    92: "quilt_bastion",
-    96: "mystery_vault",
+    90: "chevron_crown",
+    96: "quilt_bastion",
     100: "twin_garage_wall",
+    110: "diag_ortho_split",
     115: "same_color_core",
-    125: "staggered_weave",
-    135: "x_cross",
-    145: "diag_ortho_split",
-    155: "butterfly_spine",
-    165: "radial_swirl",
-    175: "chevron_crown",
-    195: "twin_garage_wall",
+    120: "same_color_core",
+    130: "twin_garage_wall",
+    145: "staggered_weave",
+    160: "twin_garage_wall",
+    175: "radial_swirl",
+    190: "twin_garage_wall",
     200: "x_cross",
-    215: "diag_ortho_split",
-    225: "staggered_weave",
-    235: "same_color_core",
+    220: "twin_garage_wall",
     250: "twin_garage_wall",
     275: "butterfly_spine",
+    280: "twin_garage_wall",
     300: "quilt_bastion",
 }
 
@@ -302,15 +308,8 @@ def build_cfg_56_300(order: int, attempt_offset: int = 0) -> dict:
     else:
         phase = (order - 56) % 4
 
-    # Color palette debuts: brown @ 65 (10), navy @ 75 (11), lavender @ 90 (12)
-    if order >= 90:
-        colors = 12
-    elif order >= 75:
-        colors = 11
-    elif order >= 65:
-        colors = 10
-    else:
-        colors = 9
+    # Option A color palette debuts: brown @ 25 (10), navy @ 45 (11), lavender @ 65 (12)
+    colors = 12 if order >= 65 else 11
 
     if phase == 0:
         bays = 4
@@ -369,70 +368,71 @@ def build_cfg_56_300(order: int, attempt_offset: int = 0) -> dict:
         boom_gates = 2
         boulders = [(2, 7), (3, 14), (4, 21)]
 
-    # 300-level endgame mechanic debut schedule
-    # 80+: bidirectional_frac (0.12..0.28)
-    bidirectional_frac = 0.0
-    if order >= 80:
-        if order == 80:
-            bidirectional_frac = 0.20
-        else:
-            bidirectional_frac = round(0.12 + min(0.16, ((order - 80) / 160.0) * 0.16), 2)
+    # Option A debut schedule (all 9 new mechanics seen by Lv 120!)
+    # brown @ 25, bidirectional @ 35, navy @ 45, pull_pins @ 55, lavender @ 65,
+    # lifts @ 70, fog @ 80, bulldozer @ 90, deepGarage + wide_tunnel @ 100, fire_truck @ 110, clamps @ 120
+    bidirectional_frac = round(0.14 + min(0.14, ((order - 35) / 160.0) * 0.14), 2)
 
     # 100+: deep garages (5..8) on twin_garage_wall; 4 on Grandmaster phase >= 2
     garage_depth = 3
     if order >= 100 and lot_style == "twin_garage_wall":
         garage_depth = 5 + (order % 4)
         garages = max(garages, 2)
-    elif order >= 240 and phase >= 2:
+    elif order >= 120 and phase >= 2:
         garage_depth = 4
 
-    # 115+: pull_pins (1..2)
+    # 55+: pull_pins (1..2)
     pull_pins = 0
-    if order >= 115:
-        if order == 115 or order >= 240 or order % 2 == 1 or phase >= 1:
-            pull_pins = 2 if (phase == 3 or (order >= 180 and phase >= 2)) else 1
+    if order == 56 or order >= 120 or order % 2 == 1 or phase >= 1:
+        pull_pins = 2 if (phase == 3 or (order >= 120 and phase >= 2)) else 1
 
-    # 135+: 2-layer underground liftPlatforms (1..2)
+    # 70+: 2-layer underground liftPlatforms (1..2)
     lifts = 0
-    if order >= 135:
-        if phase == 3 or (order >= 220 and phase >= 2):
+    if order >= 70:
+        if phase == 3 or (order >= 160 and phase >= 2):
             lifts = 2
-        elif order == 135 or order >= 240 or order % 2 == 1:
+        elif order == 70 or order >= 120 or order % 2 == 0:
             lifts = 1
 
-    # 155+: fog_count (4..9)
+    # 80+: fog_count (4..9)
     fog_count = 0
-    if order >= 155:
-        if order in (155, 215) or order >= 240 or order % 2 == 1 or phase >= 2:
+    if order >= 80:
+        if order in (80, 110) or order >= 120 or order % 2 == 0 or phase >= 2:
             fog_count = min(9, 4 + phase * 2 + (order % 2))
 
-    # 175+: bulldozers (1..2) paired with boulders
-    if order == 175 and not boulders:
+    # 90+: bulldozers (1..2) paired with boulders
+    if order == 90 and not boulders:
         boulders = [(2, 8), (3, 16)]
     bulldozers = 0
-    if order >= 175 and boulders:
+    if order >= 90 and boulders:
         bulldozers = 2 if (len(boulders) >= 2 and phase >= 2) else 1
 
-    # 195+: wide_tunnel on select twin_garage_wall / mystery_vault / milestone levels
-    wide_tunnel = order >= 195 and (
-        lot_style in ("twin_garage_wall", "mystery_vault")
-        or order in (195, 200, 225, 250, 275, 300)
+    # 100+: wide_tunnel on select twin_garage_wall / milestone levels (debut Lv 100 World Tour Finale!)
+    wide_tunnel = order >= 100 and (
+        lot_style == "twin_garage_wall"
+        or order in (100, 150, 200, 250, 300)
     )
 
-    # 215+: fire_trucks (1) paired with fog/ice
+    # 110+: fire_trucks (1) paired with fog/ice
     fire_trucks = 0
-    if order >= 215 and (fog_count > 0 or frozen > 0):
+    if order >= 110 and (fog_count > 0 or frozen > 0):
         fire_trucks = 1
 
-    # 235+: clamps (1) clamping 2-3 central buses
+    # 120+: clamps (1) clamping 2-3 central buses
     clamps = 0
-    if order >= 235:
-        if order == 235 or order >= 240 or phase >= 1 or order % 2 == 1:
+    if order >= 120:
+        if order == 120 or order >= 160 or phase >= 1 or order % 2 == 0:
             clamps = 1
 
     coaches = int(round(min_veh * 0.20))
 
     loop_cap = 104 if shape == "oval" else 136
+
+    s_trans, s_cut = gsl.silhouette_variant_for_order(
+        order, w, h, attempt_offset=attempt_offset,
+        lock_top=(lot_style == "twin_garage_wall"),
+        is_showcase=(order in (70, 80, 90, 100, 110, 120, 300)),
+    )
 
     return {
         "order": order,
@@ -442,6 +442,8 @@ def build_cfg_56_300(order: int, attempt_offset: int = 0) -> dict:
         "biome": "sunset",
         "region": region,
         "lot": lot_style,
+        "silhouette_transform": s_trans,
+        "silhouette_cutout": s_cut,
         "shape": shape,
         "w": w,
         "h": h,
@@ -552,7 +554,11 @@ def generate_56_300(only_orders: set[int] | None = None) -> None:
             wants_special = (
                 (cfg.get("wide_tunnel") and has_wide)
                 or (cfg.get("garage_depth", 0) >= 5 and has_deep)
-                or (order == 135 and has_lift)
+                or (order == 70 and has_lift)
+                or (order == 80 and any(v.get("fogged") for v in cand["vehicles"]))
+                or (order == 90 and any(v.get("kind") == "bulldozer" for v in cand["vehicles"]))
+                or (order == 110 and any(v.get("kind") == "fireTruck" for v in cand["vehicles"]))
+                or (order == 120 and bool(cand.get("clamps")))
             )
             if 30 <= total_veh <= 96 and 720 <= total_pax <= 2800 and has_turn1_color_lock(cand):
                 lvl = cand
@@ -581,6 +587,29 @@ def write_index() -> None:
     tmp_path = LEVELS_DIR / f".index.json.tmp.{os.getpid()}"
     tmp_path.write_text(json.dumps(all_files, indent=2) + "\n")
     os.replace(tmp_path, idx_path)
+
+    manifest = []
+    for fname in all_files:
+        p = LEVELS_DIR / fname
+        if not p.exists():
+            continue
+        data = json.loads(p.read_text())
+        entry = {
+            "id": data["id"],
+            "order": data["order"],
+            "title": data["title"],
+            "difficulty": data["difficulty"],
+            "bayCount": data["bayCount"],
+        }
+        if data.get("trackShape"):
+            entry["trackShape"] = data["trackShape"]
+        if data.get("regionTheme"):
+            entry["regionTheme"] = data["regionTheme"]
+        manifest.append(entry)
+    man_path = LEVELS_DIR / "manifest.json"
+    man_tmp = LEVELS_DIR / f".manifest.json.tmp.{os.getpid()}"
+    man_tmp.write_text(json.dumps(manifest, separators=(",", ":")) + "\n")
+    os.replace(man_tmp, man_path)
     print(f"Updated levels/index.json with {len(all_files)} levels.")
 
 

@@ -1,14 +1,40 @@
-import type { LevelDefinition } from '../engine/types';
+import type { LevelDefinition, TrackShape } from '../engine/types';
+import type { RegionThemeId } from '../scene/RegionRegistry';
+import firstLevelJson from '@levels/level-01.json';
+import manifestJson from '@levels/manifest.json';
 
-const levelModules = import.meta.glob<LevelDefinition>('@levels/level-*.json', {
-  eager: true,
-  import: 'default',
-});
+export interface CampaignLevelMeta {
+  id: string;
+  order: number;
+  title: string;
+  difficulty: LevelDefinition['difficulty'];
+  bayCount: number;
+  trackShape?: TrackShape;
+  regionTheme?: RegionThemeId;
+}
 
-export const CAMPAIGN_LEVELS: LevelDefinition[] = Object.values(levelModules).sort(
+export const FIRST_CAMPAIGN_LEVEL: LevelDefinition = firstLevelJson as LevelDefinition;
+
+export const CAMPAIGN_LEVELS: CampaignLevelMeta[] = (manifestJson as CampaignLevelMeta[]).sort(
   (a, b) => a.order - b.order,
 );
 
+const levelLoaders = import.meta.glob<LevelDefinition>('@levels/level-*.json', {
+  import: 'default',
+});
+
+const loaderById = new Map<string, () => Promise<LevelDefinition>>();
+for (const [path, loader] of Object.entries(levelLoaders)) {
+  const match = /\/(level-\d+)\.json$/.exec(path);
+  if (match) {
+    loaderById.set(match[1], loader);
+  }
+}
+
+const campaignLevelCache = new Map<string, LevelDefinition>([
+  [FIRST_CAMPAIGN_LEVEL.id, FIRST_CAMPAIGN_LEVEL],
+]);
+const inflightLoads = new Map<string, Promise<LevelDefinition>>();
 const endlessLevelCache = new Map<string, LevelDefinition>();
 const dailyLevelCache = new Map<string, LevelDefinition>();
 
@@ -60,11 +86,59 @@ export function registerEndlessLevel(lvl: LevelDefinition): void {
 
 export function getLevelById(id: string): LevelDefinition {
   return (
-    CAMPAIGN_LEVELS.find((lvl) => lvl.id === id) ??
+    campaignLevelCache.get(id) ??
     endlessLevelCache.get(id) ??
     dailyLevelCache.get(id) ??
-    CAMPAIGN_LEVELS[0]
+    FIRST_CAMPAIGN_LEVEL
   );
+}
+
+export function prefetchLevelById(id: string | null): void {
+  if (!id || campaignLevelCache.has(id) || inflightLoads.has(id)) return;
+  const loader = loaderById.get(id);
+  if (!loader) return;
+  const promise = loader()
+    .then((lvl) => {
+      campaignLevelCache.set(id, lvl);
+      inflightLoads.delete(id);
+      return lvl;
+    })
+    .catch((err) => {
+      inflightLoads.delete(id);
+      throw err;
+    });
+  inflightLoads.set(id, promise);
+  void promise.catch(() => {});
+}
+
+export async function loadLevelById(id: string): Promise<LevelDefinition> {
+  const cached =
+    campaignLevelCache.get(id) ?? endlessLevelCache.get(id) ?? dailyLevelCache.get(id);
+  if (cached) {
+    prefetchLevelById(getNextLevelId(id));
+    return cached;
+  }
+  const existing = inflightLoads.get(id);
+  if (existing) {
+    return existing;
+  }
+  const loader = loaderById.get(id);
+  if (!loader) {
+    return FIRST_CAMPAIGN_LEVEL;
+  }
+  const promise = loader()
+    .then((lvl) => {
+      campaignLevelCache.set(id, lvl);
+      inflightLoads.delete(id);
+      prefetchLevelById(getNextLevelId(id));
+      return lvl;
+    })
+    .catch((err) => {
+      inflightLoads.delete(id);
+      throw err;
+    });
+  inflightLoads.set(id, promise);
+  return promise;
 }
 
 export function getNextLevelId(currentId: string): string | null {
@@ -89,7 +163,7 @@ export function getNextLevel(currentId: string): LevelDefinition | null {
   const nextId = getNextLevelId(currentId);
   if (!nextId) return null;
   return (
-    CAMPAIGN_LEVELS.find((lvl) => lvl.id === nextId) ??
+    campaignLevelCache.get(nextId) ??
     endlessLevelCache.get(nextId) ??
     null
   );

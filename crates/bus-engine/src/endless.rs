@@ -296,43 +296,71 @@ fn build_candidate(
     let mut use_ambulance = rng.gen_range(0, 2) == 0; // 50% include an Ambulance (Medic)
 
     // Pre-generate candidate slots and shuffle them to get organic dense packing
-    // Custom procedural silhouette mask (8 distinct silhouettes + symmetric random cutouts!)
-    let silhouette_kind = rng.gen_range(0, 8);
+    // Custom procedural silhouette mask (12 outer contours × 6 symmetric cutouts × 4 rotations)
+    let silhouette_kind = rng.gen_range(0, 12);
+    let cutout_kind = rng.gen_range(0, 6);
+    let rot_quad = rng.gen_range(0, 4);
     let mid = (grid_dim as f32 - 1.0) * 0.5;
+    let inv_mid = 1.0 / mid.max(1.0);
     let rand_cut_x = rng.gen_range(1, 3) as i32;
     let rand_cut_y = rng.gen_range(1, 3) as i32;
-    let in_silhouette = |x: u8, y: u8| -> bool {
-        let dx = (x as f32 - mid).abs();
-        let dy = (y as f32 - mid).abs();
-        match silhouette_kind {
-            0 => true,                                  // Full dense rectangle
-            1 => dx + dy <= mid + 2.8,                  // Diamond
-            2 => !(dx < 1.6 && dy < 1.6),               // Hollow courtyard
-            3 => !(dx > mid - 2.2 && dy > mid - 2.2),   // Bold cross (+)
-            4 => dx <= 2.4 + dy * 0.85,                 // Hourglass / bowtie
-            5 => dx >= 0.9 || (y <= 1 || y >= grid_dim - 2), // Twin towers / split avenue
-            6 => !(y < 1 && dx < 1.5) && !(y >= grid_dim - 2 && dx > mid - 2.2), // Shield / heart
+    let raw_in_silhouette = |x: u8, y: u8| -> bool {
+        let sx = x as f32 - mid;
+        let sy = y as f32 - mid;
+        let (rx, ry) = match rot_quad {
+            1 => (-sy, sx),
+            2 => (-sx, -sy),
+            3 => (sy, -sx),
+            _ => (sx, sy),
+        };
+        let dx = rx.abs();
+        let dy = ry.abs();
+        let nx = rx * inv_mid;
+        let ny = ry * inv_mid;
+        let anx = nx.abs();
+        let any = ny.abs();
+        let outer = match silhouette_kind {
+            0 => true,                                                     // Full dense rectangle
+            1 => dx + dy <= mid + 2.8,                                     // Diamond
+            2 => !(dx > mid - 2.2 && dy > mid - 2.2),                      // Bold cross (+)
+            3 => dx <= 2.4 + dy * 0.85,                                    // Hourglass / bowtie
+            4 => dx >= 0.9 || dy >= mid - 1.4,                             // Twin towers / H-bridge
+            5 => !(ny < -0.78 && anx < 0.28) && !(ny > 0.45 && anx > 1.15 - ny * 0.65), // Shield / heart
+            6 => anx.powf(2.6) + any.powf(2.6) <= 1.08,                    // Superellipse / cushion
+            7 => (anx + any <= 1.48) && anx <= 0.96 && any <= 0.96,        // Octagon
+            8 => !(anx > 0.52 && any < 0.28),                              // Twin side notches
+            9 => !(ny > 0.42 && anx < 0.34),                               // Arch dome
+            10 => !(nx * ny > 0.36),                                       // Diagonal chamfer (Z-wing)
             _ => {
-                // Custom symmetric corner/edge cutout silhouette
                 let ix = x as i32;
                 let iy = y as i32;
                 let d = grid_dim as i32;
-                let in_corner = (ix < rand_cut_x || ix >= d - rand_cut_x)
-                    && (iy < rand_cut_y || iy >= d - rand_cut_y);
-                !in_corner
+                !((ix < rand_cut_x || ix >= d - rand_cut_x)
+                    && (iy < rand_cut_y || iy >= d - rand_cut_y))
             }
+        };
+        if !outer {
+            return false;
+        }
+        match cutout_kind {
+            0 | 1 => true,                                                 // Solid interior
+            2 => !(dx < 1.6 && dy < 1.6),                                  // Hollow square courtyard
+            3 => anx + any >= 0.30,                                        // Hollow diamond atrium
+            4 => !(((anx - 0.42).abs() < 0.16) && any < 0.20),             // Twin inner eyes
+            _ => !((anx < 0.14 && any < 0.52) || (any < 0.14 && anx < 0.52)), // Subtle cross moat
         }
     };
 
     let mut coords: Vec<(u8, u8)> = Vec::with_capacity((grid_dim as usize) * (grid_dim as usize));
     for y in 0..grid_dim {
         for x in 0..grid_dim {
-            if in_silhouette(x, y) {
+            if raw_in_silhouette(x, y) {
                 coords.push((x, y));
             }
         }
     }
-    if coords.len() < 90 {
+    let use_silhouette = coords.len() >= 90;
+    if !use_silhouette {
         coords.clear();
         for y in 0..grid_dim {
             for x in 0..grid_dim {
@@ -340,6 +368,7 @@ fn build_candidate(
             }
         }
     }
+    let in_silhouette = |x: u8, y: u8| -> bool { !use_silhouette || raw_in_silhouette(x, y) };
 
     // Build vehicles in waves so we get both Depth-0 perimeter exits and Depth >= 1 interior blocks
     let max_iters = 950;
