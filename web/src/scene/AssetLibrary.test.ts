@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { VehicleKind } from '../engine/types';
 import { getLotScaleSpec, VEHICLE_NATIVE_SPECS } from './AssetLibrary';
+import { angleDegToYaw, vehicleForwardXZ, worldOffsetToLocalXZ } from './palette3d';
 
 // Must stay strictly in sync with `Obb2D::from_pose` in `crates/bus-engine/src/obb.rs`
 const RUST_OBB_HALF_EXTENTS: Record<VehicleKind, { hw: number; hl: number }> = {
@@ -26,6 +27,18 @@ describe('getLotScaleSpec vs Rust OBB collision bounds', () => {
 
       expect(visW, `${kind} visual width ${visW} must be strictly < collision width ${colW}`).toBeLessThan(colW - 0.02);
       expect(visL, `${kind} visual length ${visL} must be strictly < collision length ${colL}`).toBeLessThan(colL - 0.04);
+    }
+  });
+});
+
+describe('worldOffsetToLocalXZ diagonal picking math', () => {
+  it('maps a point along any vehicle or pin forward nose strictly to local (0, -dist)', () => {
+    for (const angleDeg of [0, 30, 45, 90, 135, 180, 225, 270, 315]) {
+      const yaw = angleDegToYaw(angleDeg);
+      const fwd = vehicleForwardXZ('E', { angleDeg });
+      const { localX, localZ } = worldOffsetToLocalXZ(fwd.dx * 1.5, fwd.dz * 1.5, yaw);
+      expect(localX).toBeCloseTo(0, 6);
+      expect(localZ).toBeCloseTo(-1.5, 6);
     }
   });
 });

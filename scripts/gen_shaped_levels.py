@@ -2667,6 +2667,8 @@ def generate_shaped_level(cfg):
                         if any(swept_hit(p_obb, go) is not None for go in garage_obbs):
                             continue
                         blocks_v = sum(1 for vo in veh_obbs if swept_hit(vo, p_obb) is not None)
+                        if blocks_v == 0:
+                            continue
                         pin_cands.append((blocks_v, length, cx_pin, y_cur, ang_pin, p_obb))
                     y_cur += 0.35
                 # Vertical pins near top/bottom edge
@@ -2692,6 +2694,8 @@ def generate_shaped_level(cfg):
                         if any(swept_hit(p_obb, go) is not None for go in garage_obbs):
                             continue
                         blocks_v = sum(1 for vo in veh_obbs if swept_hit(vo, p_obb) is not None)
+                        if blocks_v == 0:
+                            continue
                         pin_cands.append((blocks_v, length, x_cur, cy_pin, ang_pin, p_obb))
                     x_cur += 0.35
                 if len(pin_cands) >= want_pull_pins * 2:

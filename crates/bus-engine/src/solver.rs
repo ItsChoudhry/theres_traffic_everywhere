@@ -6,16 +6,17 @@ use crate::engine::{
     init_level, is_vehicle_clamped, resolve_group_exit_order,
 };
 use crate::types::{
-    BaySlot, ColorId, GameAction, GameState, GameStatus, LevelDefinition, SolveResult,
+    BaySlot, ColorId, Direction, GameAction, GameState, GameStatus, LevelDefinition, SolveResult,
 };
 
 /// Compact, order-independent canonical key for visited-state pruning during zero-booster solving.
 /// Uses a `u128` bitmask for remaining lot vehicles instead of allocating & sorting `Vec<String>`
 /// on every expansion (~5-10x faster!), supporting up to 128 total lot+garage vehicles while
-/// preserving exactness across boulders, ice, garages, and striped feeder boom gates.
+/// preserving exactness across boulders, ice, garages, spin-car orientations, and feeder boom gates.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct BaseStateKey {
     lot_mask: u128,
+    spin_orient_mask: u128,
     garage_remaining: Vec<u8>,
     pins_remaining: u32,
     lifts_remaining: u8,
@@ -66,12 +67,22 @@ fn canonical_key(
     pin_map: &HashMap<String, u8>,
 ) -> (BaseStateKey, Vec<(u8, u16)>) {
     let mut lot_mask = 0u128;
+    let mut spin_orient_mask = 0u128;
     let mut frozen_counts: Vec<(u8, u16)> = Vec::new();
     let mut amb_countdowns: Vec<(u8, u16)> = Vec::new();
 
     for v in &state.vehicles {
         let bit = *id_map.get(&v.id).unwrap_or(&0);
         lot_mask |= 1u128 << bit;
+        if v.bidirectional {
+            let flipped = match v.pose {
+                Some(p) => p.angle_deg >= 180,
+                None => matches!(v.direction, Direction::S | Direction::W),
+            };
+            if flipped {
+                spin_orient_mask |= 1u128 << bit;
+            }
+        }
         if v.frozen_departures > 0 {
             frozen_counts.push((bit, v.frozen_departures));
         }
@@ -127,6 +138,7 @@ fn canonical_key(
 
     let key = BaseStateKey {
         lot_mask,
+        spin_orient_mask,
         garage_remaining,
         pins_remaining,
         lifts_remaining,

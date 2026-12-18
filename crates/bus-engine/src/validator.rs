@@ -186,6 +186,7 @@ pub fn validate_level(level: &LevelDefinition) -> ValidationReport {
                 pose: g.pose.map(normalize_pose),
                 wide_group: g.wide_group.clone(),
                 queue: vec![],
+                pending_clear_vehicle_id: None,
             };
             placed_obbs.push((format!("garage('{}')", g.id), Obb2D::from_garage(&gs)));
         }
@@ -468,31 +469,61 @@ pub fn validate_level(level: &LevelDefinition) -> ValidationReport {
     }
 }
 
-/// Verifies that ignoring bay limits and passenger colors, every vehicle (including garage spawns)
-/// can eventually exit the lot with no permanent pinwheel/wall deadlock.
-fn check_geometric_exitability(level: &LevelDefinition, errors: &mut Vec<String>) {
-    let mut sim = init_level(level);
-    // Give virtually infinite bays & ignore timers/ice/clamps so we test pure spatial exitability
+fn strip_for_geometric_check(sim: &mut crate::types::GameState) {
     sim.bays = vec![crate::types::BaySlot::Empty; 64];
     sim.clamps.clear();
     for v in &mut sim.vehicles {
         v.ambulance_countdown = None;
         v.frozen_departures = 0;
     }
+    sim.status = crate::types::GameStatus::Playing;
+    sim.loss_reason = None;
+}
+
+fn is_board_empty(sim: &crate::types::GameState) -> bool {
+    sim.vehicles.is_empty()
+        && sim.garages.iter().all(|g| g.queue.is_empty())
+        && sim.lift_platforms.is_empty()
+}
+
+fn greedy_geometric_peel(level: &LevelDefinition, mode: u8) -> crate::types::GameState {
+    let mut sim = init_level(level);
+    strip_for_geometric_check(&mut sim);
 
     loop {
-        let unblocked = crate::engine::get_unblocked_vehicle_ids(&sim);
-        let action = if let Some(target_id) = unblocked.into_iter().next() {
-            crate::types::GameAction::DispatchVehicle {
-                vehicle_id: target_id,
-            }
+        let pullable = crate::engine::get_pullable_pin_ids(&sim);
+        let action = if let Some(pin_id) = pullable.into_iter().next() {
+            crate::types::GameAction::PullPin { pin_id }
         } else {
-            let pullable = crate::engine::get_pullable_pin_ids(&sim);
-            if let Some(pin_id) = pullable.into_iter().next() {
-                crate::types::GameAction::PullPin { pin_id }
-            } else {
+            let unblocked = crate::engine::get_unblocked_vehicle_ids(&sim);
+            if unblocked.is_empty() {
                 break;
             }
+            let chosen = match mode {
+                // Mode 0: spin-first (clear spin cars while currently facing out)
+                0 => unblocked
+                    .iter()
+                    .find(|id| {
+                        sim.vehicles
+                            .iter()
+                            .any(|v| &v.id == *id && v.bidirectional)
+                    })
+                    .cloned()
+                    .unwrap_or_else(|| unblocked[0].clone()),
+                // Mode 1: non-spin-first (flip spin cars early)
+                1 => unblocked
+                    .iter()
+                    .find(|id| {
+                        sim.vehicles
+                            .iter()
+                            .any(|v| &v.id == *id && !v.bidirectional)
+                    })
+                    .cloned()
+                    .unwrap_or_else(|| unblocked[0].clone()),
+                // Mode 2: last-unblocked-first
+                _ => unblocked[unblocked.len() - 1].clone(),
+            };
+            crate::types::GameAction::DispatchVehicle { vehicle_id: chosen }
         };
 
         let res = crate::engine::apply_action(&sim, &action);
@@ -500,25 +531,117 @@ fn check_geometric_exitability(level: &LevelDefinition, errors: &mut Vec<String>
             break;
         }
         sim = res.state;
-        // Keep bays empty and newly spawned lift/garage vehicles unfrozen & untimed
-        sim.bays = vec![crate::types::BaySlot::Empty; 64];
-        sim.clamps.clear();
-        for v in &mut sim.vehicles {
-            v.ambulance_countdown = None;
-            v.frozen_departures = 0;
-        }
-        sim.status = crate::types::GameStatus::Playing;
-        sim.loss_reason = None;
+        strip_for_geometric_check(&mut sim);
+    }
+    sim
+}
+
+/// Verifies that ignoring bay limits and passenger colors, every vehicle (including garage spawns)
+/// can eventually exit the lot with no permanent pinwheel/wall deadlock.
+fn check_geometric_exitability(level: &LevelDefinition, errors: &mut Vec<String>) {
+    let mut best_sim = greedy_geometric_peel(level, 0);
+    if is_board_empty(&best_sim) {
+        return;
     }
 
-    if !sim.vehicles.is_empty()
-        || sim.garages.iter().any(|g| !g.queue.is_empty())
-        || !sim.lift_platforms.is_empty()
-    {
-        let stuck_ids: Vec<&str> = sim.vehicles.iter().map(|v| v.id.as_str()).collect();
-        errors.push(format!(
-            "Geometric deadlock detected: vehicles {:?} (or queued garage/lift vehicles) can never exit",
-            stuck_ids
-        ));
+    // When spin (↻) vehicles are present, exit parity matters — try alternative peel priorities
+    // and a tiny parity-aware DFS before declaring a permanent geometric deadlock.
+    let has_spin = level.vehicles.iter().any(|v| v.bidirectional);
+    if has_spin {
+        for mode in [1u8, 2u8] {
+            let cand = greedy_geometric_peel(level, mode);
+            if is_board_empty(&cand) {
+                return;
+            }
+            if cand.vehicles.len() < best_sim.vehicles.len() {
+                best_sim = cand;
+            }
+        }
+
+        // Bounded greedy-first DFS with parity-aware branching (up to 400 expansions)
+        let mut init = init_level(level);
+        strip_for_geometric_check(&mut init);
+        let mut stack: Vec<crate::types::GameState> = vec![init];
+        let mut visited: HashSet<(Vec<String>, Vec<bool>)> = HashSet::new();
+        let mut expanded = 0usize;
+
+        while let Some(cur) = stack.pop() {
+            if is_board_empty(&cur) {
+                return;
+            }
+            expanded += 1;
+            if expanded > 400 {
+                break;
+            }
+
+            let mut ids: Vec<String> = cur.vehicles.iter().map(|v| v.id.clone()).collect();
+            ids.sort();
+            let spin_bits: Vec<bool> = ids
+                .iter()
+                .filter_map(|id| cur.vehicles.iter().find(|v| &v.id == id))
+                .filter(|v| v.bidirectional)
+                .map(|v| match v.pose {
+                    Some(p) => p.angle_deg >= 180,
+                    None => matches!(
+                        v.direction,
+                        crate::types::Direction::S | crate::types::Direction::W
+                    ),
+                })
+                .collect();
+            if !visited.insert((ids, spin_bits)) {
+                continue;
+            }
+
+            let pullable = crate::engine::get_pullable_pin_ids(&cur);
+            if let Some(pin_id) = pullable.into_iter().next() {
+                let res = crate::engine::apply_action(&cur, &crate::types::GameAction::PullPin { pin_id });
+                if res.changed {
+                    let mut nxt = res.state;
+                    strip_for_geometric_check(&mut nxt);
+                    stack.push(nxt);
+                }
+                continue;
+            }
+
+            let unblocked = crate::engine::get_unblocked_vehicle_ids(&cur);
+            // Branch on at most 1 unblocked non-spin vehicle + 1 unblocked spin vehicle (or utility)
+            // so we explore parity toggles without combinatorial blowup!
+            let mut picks: Vec<String> = Vec::new();
+            if let Some(id) = unblocked
+                .iter()
+                .find(|id| cur.vehicles.iter().any(|v| &v.id == *id && v.kind.is_utility()))
+            {
+                picks.push(id.clone());
+            }
+            if let Some(id) = unblocked
+                .iter()
+                .find(|id| cur.vehicles.iter().any(|v| &v.id == *id && !v.bidirectional && !v.kind.is_utility()))
+            {
+                picks.push(id.clone());
+            }
+            if let Some(id) = unblocked
+                .iter()
+                .find(|id| cur.vehicles.iter().any(|v| &v.id == *id && v.bidirectional))
+            {
+                picks.push(id.clone());
+            }
+            for vid in picks {
+                let res = crate::engine::apply_action(
+                    &cur,
+                    &crate::types::GameAction::DispatchVehicle { vehicle_id: vid },
+                );
+                if res.changed {
+                    let mut nxt = res.state;
+                    strip_for_geometric_check(&mut nxt);
+                    stack.push(nxt);
+                }
+            }
+        }
     }
+
+    let stuck_ids: Vec<&str> = best_sim.vehicles.iter().map(|v| v.id.as_str()).collect();
+    errors.push(format!(
+        "Geometric deadlock detected: vehicles {:?} (or queued garage/lift vehicles) can never exit",
+        stuck_ids
+    ));
 }

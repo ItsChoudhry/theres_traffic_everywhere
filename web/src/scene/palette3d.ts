@@ -429,54 +429,124 @@ export function getRoofArrowTexture(isMystery = false): THREE.CanvasTexture {
 }
 
 /**
- * Crisp white circular refresh/U-turn emblem with subtle dark outline for bidirectional vehicles.
+ * Crisp roof decal for spin (bidirectional) vehicles:
+ * - Front half (-Z): bold white directional arrow showing the vehicle's CURRENT exit direction.
+ * - Rear half (+Z): high-contrast dark circular badge with a bold clockwise ↻ spin icon
+ *   indicating the vehicle rotates 180° every time any vehicle parks in a bay.
  */
 export function getBidirectionalArrowTexture(): THREE.CanvasTexture {
-  return getOrCreateTexture('roof-arrow-bidirectional-v1', 128, 128, (ctx, w, h) => {
+  return getOrCreateTexture('roof-arrow-spin-v3', 128, 256, (ctx, w, h) => {
     ctx.clearRect(0, 0, w, h);
-    const cx = w / 2;
-    const cy = h / 2;
-    const r = 34;
-    const startAngle = -Math.PI * 0.78;
-    const endAngle = Math.PI * 0.72;
 
-    const strokeArc = (color: string, lineWidth: number) => {
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, startAngle, endAngle, false);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = lineWidth;
-      ctx.lineCap = 'round';
-      ctx.stroke();
-    };
-
-    // Subtle dark halo behind circular arc
-    strokeArc('rgba(15, 23, 42, 0.50)', 22);
-    strokeArc('#ffffff', 14);
-
-    // Arrowhead at endAngle pointing along tangent (clockwise)
-    const tipX = cx + Math.cos(endAngle) * r;
-    const tipY = cy + Math.sin(endAngle) * r;
-    const tangent = endAngle + Math.PI / 2;
-    const headLen = 22;
-    const headSpread = 0.62;
-
+    // 1. Forward directional arrow (front half: points toward -Z / top of canvas)
     ctx.beginPath();
-    ctx.moveTo(tipX + Math.cos(tangent) * 10, tipY + Math.sin(tangent) * 10);
-    ctx.lineTo(
-      tipX - Math.cos(tangent - headSpread) * headLen,
-      tipY - Math.sin(tangent - headSpread) * headLen,
-    );
-    ctx.lineTo(
-      tipX - Math.cos(tangent + headSpread) * headLen,
-      tipY - Math.sin(tangent + headSpread) * headLen,
-    );
+    ctx.moveTo(w * 0.5, h * 0.05);
+    ctx.lineTo(w * 0.87, h * 0.30);
+    ctx.lineTo(w * 0.65, h * 0.30);
+    ctx.lineTo(w * 0.65, h * 0.48);
+    ctx.lineTo(w * 0.35, h * 0.48);
+    ctx.lineTo(w * 0.35, h * 0.30);
+    ctx.lineTo(w * 0.13, h * 0.30);
     ctx.closePath();
+
     ctx.lineJoin = 'round';
-    ctx.lineWidth = 8;
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.50)';
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.58)';
     ctx.stroke();
     ctx.fillStyle = '#ffffff';
     ctx.fill();
+
+    // 2. High-contrast circular ↻ spin icon badge (rear half)
+    const cx = w * 0.5;
+    const cy = h * 0.74;
+    const badgeR = w * 0.36;
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, badgeR, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+    ctx.fill();
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+
+    // Clockwise ↻ 275° arc inside the badge
+    const r = badgeR * 0.58;
+    const startA = -Math.PI * 0.65;
+    const endA = Math.PI * 0.88;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, startA, endA, false);
+    ctx.lineWidth = 9;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#fde047';
+    ctx.stroke();
+
+    // Arrowhead at the clockwise end of the arc (endA)
+    const tipX = cx + Math.cos(endA) * r;
+    const tipY = cy + Math.sin(endA) * r;
+    const tangent = endA + Math.PI / 2;
+    const headLen = 15;
+    ctx.beginPath();
+    ctx.moveTo(tipX + Math.cos(tangent) * 5, tipY + Math.sin(tangent) * 5);
+    ctx.lineTo(
+      tipX - Math.cos(tangent - 0.65) * headLen,
+      tipY - Math.sin(tangent - 0.65) * headLen,
+    );
+    ctx.lineTo(
+      tipX - Math.cos(tangent + 0.65) * headLen,
+      tipY - Math.sin(tangent + 0.65) * headLen,
+    );
+    ctx.closePath();
+    ctx.fillStyle = '#fde047';
+    ctx.fill();
+  });
+}
+
+/**
+ * Metallic dark-slate underground lift deck plate with subtle hazard border stripes.
+ */
+export function getLiftPadTexture(): THREE.CanvasTexture {
+  return getOrCreateTexture('lift-pad-plate-v1', 256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle metallic deck slats
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+    for (let y = 24; y < h - 24; y += 22) {
+      ctx.fillRect(18, y, w - 36, 4);
+    }
+
+    // Diagonal amber hazard border along all 4 edges
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, w, h);
+    ctx.rect(18, 18, w - 36, h - 36);
+    ctx.clip('evenodd');
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#d4a442';
+    for (let x = -h; x < w + h; x += 28) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x + 14, 0);
+      ctx.lineTo(x + 14 - h, h);
+      ctx.lineTo(x - h, h);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Subtle upward chevron watermark in center
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.24)';
+    ctx.lineWidth = 10;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const cy of [h * 0.44, h * 0.62]) {
+      ctx.beginPath();
+      ctx.moveTo(w * 0.34, cy + 16);
+      ctx.lineTo(w * 0.5, cy - 12);
+      ctx.lineTo(w * 0.66, cy + 16);
+      ctx.stroke();
+    }
   });
 }
 
@@ -755,6 +825,23 @@ export function directionToYaw(dir: Direction): number {
  */
 export function angleDegToYaw(angleDeg: number): number {
   return -Math.PI / 2 - (angleDeg * Math.PI) / 180;
+}
+
+/**
+ * Transforms a world-space offset `(dx, dz)` into local vehicle/pin coordinates
+ * by inverting Three.js Y-rotation (`world = (x cos + z sin, -x sin + z cos)`).
+ */
+export function worldOffsetToLocalXZ(
+  dx: number,
+  dz: number,
+  yaw: number,
+): { localX: number; localZ: number } {
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
+  return {
+    localX: dx * cos - dz * sin,
+    localZ: dx * sin + dz * cos,
+  };
 }
 
 export function vehicleForwardXZ(

@@ -473,6 +473,10 @@ pub struct GarageState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wide_group: Option<String>,
     pub queue: Vec<GarageVehicleSpec>,
+    /// Set to the final spawned vehicle's ID once `queue` empties; the garage stays on the board
+    /// until that last vehicle is dispatched/parked into a bay, then disappears (`GarageCleared`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_clear_vehicle_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -598,6 +602,11 @@ pub enum SimulationEvent {
         to_vip: bool,
         #[serde(rename = "viaAirLift")]
         via_air_lift: bool,
+    },
+    /// Emitted when parking a vehicle into a bay spins all remaining `bidirectional` (↻) lot vehicles by 180°.
+    VehiclesRotated {
+        #[serde(rename = "vehicleIds")]
+        vehicle_ids: Vec<String>,
     },
     MysteryRevealed {
         #[serde(rename = "vehicleId")]

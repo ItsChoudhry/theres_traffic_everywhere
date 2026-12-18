@@ -65,7 +65,15 @@ const LEVEL_ONBOARDING_HINTS: Record<number, string> = {
   23: 'Stretch Limos carry 24 Suit Guys across 2 waves!',
   26: 'Rescue white Ambulances before their countdown hits 0!',
   33: 'Frozen cars thaw as full buses depart!',
+  35: 'Spin ↻ cars rotate 180° every time you park a vehicle in a bay!',
   38: 'Boom gates lift once enough riders board!',
+  55: 'Tap golden Pull-Pins to slide them out and open blocked lanes!',
+  70: 'Clear every vehicle off a striped Lift Deck to raise Layer 2!',
+  80: 'Fog clouds lift when a nearby vehicle leaves the lot!',
+  90: 'Dispatch yellow Bulldozers to smash a boulder bay (uses no bay)!',
+  100: 'World Tour Finale — 4-lane Mega-Tunnel + 2-Layer Lift + Bulldozers!',
+  110: 'Dispatch red Fire Trucks to clear all fog & thaw ice (uses no bay)!',
+  120: 'Orange Wheel Clamps release once enough full buses depart!',
 };
 
 /**
@@ -591,11 +599,19 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
         } else if (evt.type === 'CLAMP_RELEASED') {
           showToast('Clamp released!');
         } else if (evt.type === 'UTILITY_DISPATCHED') {
-          showToast(
-            evt.kind === 'bulldozer'
-              ? 'Bulldozer smashed a boulder!'
-              : 'Fire truck cleared fog & melted ice!',
-          );
+          if (evt.kind === 'bulldozer') {
+            showToast(
+              evt.affectedCount > 0
+                ? 'Bulldozer smashed a boulder!'
+                : 'Bulldozer cleared the lane!',
+            );
+          } else {
+            showToast(
+              evt.affectedCount > 0
+                ? 'Fire truck cleared fog & melted ice!'
+                : 'Fire truck cleared the lane!',
+            );
+          }
         } else if (evt.type === 'MYSTERY_REVEALED') {
           showToast('Mystery bus revealed!');
         } else if (evt.type === 'BOULDER_SHATTERED') {
@@ -935,7 +951,11 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
       if (outcome.vehicleId) {
         setHintVehicleId(outcome.vehicleId);
         soundEngine.playHint(true);
-        showToast('Hint: tap the highlighted vehicle!');
+        showToast(
+          outcome.vehicleId.startsWith('pin:')
+            ? 'Hint: tap the highlighted golden pin!'
+            : 'Hint: tap the highlighted vehicle!',
+        );
         return outcome.vehicleId;
       }
 
@@ -949,6 +969,14 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
       // Deep board hit search budget: suggest the best immediate safe unblocked move
       const unblockedIds = engine.getUnblockedVehicles(gameState);
       if (unblockedIds.length === 0) {
+        const pullablePins = engine.getPullablePinIds?.(gameState) ?? [];
+        if (pullablePins.length > 0) {
+          const pinHint = `pin:${pullablePins[0]}`;
+          setHintVehicleId(pinHint);
+          soundEngine.playHint(true);
+          showToast('Hint: tap the highlighted golden pin!');
+          return pinHint;
+        }
         setHintVehicleId(null);
         soundEngine.playHint(false);
         showToast('No clear vehicles right now!');

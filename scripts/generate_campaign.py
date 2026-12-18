@@ -504,14 +504,6 @@ def has_turn1_color_lock(lvl: dict) -> bool:
                 return False
             return True
         clear = _ray_clear(vo)
-        if not clear and v.get("bidirectional"):
-            rev_obb = gsl.make_obb(
-                v["pose"]["xMilli"] / 1000.0,
-                v["pose"]["yMilli"] / 1000.0,
-                (v["pose"]["angleDeg"] + 180) % 360,
-                v["kind"],
-            )
-            clear = _ray_clear(rev_obb)
         if clear:
             unblocked_colors.add(v["color"])
 

@@ -220,6 +220,7 @@ export interface GarageState {
   pose?: FreeformPose;
   queue: GarageVehicleSpec[];
   wideGroup?: string;
+  pendingClearVehicleId?: string;
 }
 
 export type GameStatus = 'playing' | 'won' | 'lost';
@@ -281,6 +282,7 @@ export type SimulationEvent =
       toVip: boolean;
       viaAirLift: boolean;
     }
+  | { type: 'VEHICLES_ROTATED'; vehicleIds: string[] }
   | { type: 'MYSTERY_REVEALED'; vehicleId: string; color: ColorId }
   | { type: 'GARAGE_SPAWNED'; garageId: string; vehicle: VehicleState }
   | { type: 'GARAGE_CLEARED'; garageId: string }
@@ -339,6 +341,7 @@ export interface PuzzleEngine {
   initLevel(level: LevelDefinition): GameState;
   applyAction(state: GameState, action: GameAction): MoveResult;
   getUnblockedVehicles(state: GameState): string[];
+  getPullablePinIds?(state: GameState): string[];
   validateLevel(level: LevelDefinition): ValidationReport;
   solveLevel(level: LevelDefinition, maxStates?: number): SolveResult;
   solveFromState(state: GameState, maxStates?: number): SolveResult;

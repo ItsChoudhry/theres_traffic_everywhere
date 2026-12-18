@@ -432,6 +432,7 @@ fn all_garage_levels_and_daily_have_clean_doorways_and_ordered_last_car_events()
                     pose: g.pose.map(normalize_pose),
                     wide_group: g.wide_group.clone(),
                     queue: vec![],
+                    pending_clear_vehicle_id: None,
                 };
                 (g.id.clone(), Obb2D::from_garage(&gs))
             })
@@ -526,17 +527,23 @@ fn all_garage_levels_and_daily_have_clean_doorways_and_ordered_last_car_events()
                     }
                 }
                 if let SimulationEvent::GarageCleared { garage_id } = evt {
-                    let spawned_before = res.events[..ev_idx].iter().any(|prev| {
-                        matches!(
-                            prev,
-                            SimulationEvent::GarageSpawned { garage_id: sg, .. } if sg == garage_id
-                        )
+                    let prev_garage = state.garages.iter().find(|g| &g.id == garage_id);
+                    let expected_last_vid = prev_garage
+                        .and_then(|g| g.pending_clear_vehicle_id.as_deref());
+                    let dispatched_last_car = expected_last_vid.is_some_and(|lvid| {
+                        res.events[..ev_idx].iter().any(|prev| {
+                            matches!(
+                                prev,
+                                SimulationEvent::VehicleDispatched { vehicle_id, .. } if vehicle_id == lvid
+                            )
+                        })
                     });
                     assert!(
-                        spawned_before,
-                        "{}: GarageCleared('{}') emitted without a preceding GarageSpawned on the same move!",
+                        dispatched_last_car,
+                        "{}: GarageCleared('{}') must fire when its final spawned car ({:?}) is dispatched into a bay!",
                         level.id,
-                        garage_id
+                        garage_id,
+                        expected_last_vid
                     );
                     let g_obb = &garage_obbs[garage_id];
                     for v in &res.state.vehicles {

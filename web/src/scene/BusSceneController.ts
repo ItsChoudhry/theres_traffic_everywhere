@@ -59,8 +59,10 @@ import {
   angleDegToYaw,
   directionToYaw,
   getClampCountTexture,
+  getLiftPadTexture,
   getSeatPillTexture,
   vehicleForwardXZ,
+  worldOffsetToLocalXZ,
 } from './palette3d';
 import { getRegionForLevelOrder, type RegionThemeId } from './RegionRegistry';
 import { soundEngine } from './sound';
@@ -150,6 +152,7 @@ interface GarageRetireAnim {
   holdDuration: number;
   shrinkDuration: number;
   poofed: boolean;
+  waitForParkedVehicleId?: string;
 }
 
 interface SquashPopAnim {
@@ -190,6 +193,14 @@ interface UtilityDriveAnim {
   elapsed: number;
   duration: number;
   smokeTimer: number;
+}
+
+interface SpinRotateAnim {
+  vehicleId: string;
+  startYaw: number;
+  targetYaw: number;
+  elapsed: number;
+  duration: number;
 }
 
 export interface SceneDebugSnapshot {
@@ -326,6 +337,7 @@ export class BusSceneController {
   private readonly activePinShakes: PinShakeAnim[] = [];
   private readonly activeLiftRises: LiftRiseAnim[] = [];
   private readonly activeUtilityDrives: UtilityDriveAnim[] = [];
+  private readonly activeSpinRotations: SpinRotateAnim[] = [];
   private nextDriveSeq = 1;
 
   private engine: PuzzleEngine | null = null;
@@ -569,6 +581,30 @@ export class BusSceneController {
       this.hintGroup.visible = false;
       return;
     }
+    if (this.hintVehicleId.startsWith('pin:')) {
+      const pinId = this.hintVehicleId.slice(4);
+      const pin = this.currentState.pullPins?.find((p) => p.id === pinId);
+      if (!pin) {
+        this.hintGroup.visible = false;
+        return;
+      }
+      this.ensureHintMeshes();
+      const pos = this.freeformPoseToWorld(pin.pose, this.currentState.grid);
+      const yaw = angleDegToYaw(pin.pose.angleDeg);
+      const cellSize = this.computeCellSize(this.currentState.grid);
+      const lenWorld = (pin.lengthMilli / 1000) * cellSize;
+      this.hintGroup.position.set(pos.x, 0, pos.z);
+      if (this.hintRingMesh) {
+        this.hintRingMesh.rotation.set(0, yaw, 0);
+        this.hintRingMesh.position.set(0, 0.055, 0);
+        this.hintRingMesh.scale.set(cellSize * 0.95, 1, lenWorld + cellSize * 0.85);
+      }
+      if (this.hintPointerSprite) {
+        this.hintPointerSprite.position.set(0, Math.max(0.95, cellSize * 1.15), 0);
+      }
+      this.hintGroup.visible = true;
+      return;
+    }
     const v = this.currentState.vehicles.find((item) => item.id === this.hintVehicleId);
     if (!v) {
       this.hintGroup.visible = false;
@@ -798,6 +834,7 @@ export class BusSceneController {
     const poppedIds = new Set<string>();
     const garageSpawnByVehicle = new Map<string, string>();
     const liftSpawnIds = new Set<string>();
+    const rotatedIds = new Set<string>();
 
     if (prevState && !isLevelChange && !isUndo) {
       const cellSize = this.computeCellSize(prevState.grid);
@@ -852,7 +889,13 @@ export class BusSceneController {
           const clearedG = prevState.garages.find((g) => g.id === evt.garageId);
           if (clearedG) {
             const hasFinalSpawn = Array.from(garageSpawnByVehicle.values()).includes(evt.garageId);
-            this.retireGarage(clearedG, prevState.grid, cellSize, hasFinalSpawn);
+            this.retireGarage(
+              clearedG,
+              prevState.grid,
+              cellSize,
+              hasFinalSpawn,
+              clearedG.pendingClearVehicleId,
+            );
           }
         } else if (evt.type === 'LOT_SHUFFLED') {
           for (const v of nextState.vehicles) {
@@ -935,6 +978,10 @@ export class BusSceneController {
             this.spawnUtilityDriveOff(utilV, prevState.grid, cellSize);
             soundEngine.playDispatch(utilV.kind);
           }
+        } else if (evt.type === 'VEHICLES_ROTATED') {
+          for (const vid of evt.vehicleIds) {
+            rotatedIds.add(vid);
+          }
         }
       }
 
@@ -963,17 +1010,28 @@ export class BusSceneController {
           completedEmergeBaseScale = this.activeGarageEmerges[emIdx].baseScale.clone();
           this.activeGarageEmerges.splice(emIdx, 1);
         }
+        const spinIdx = this.activeSpinRotations.findIndex((s) => s.vehicleId === v.id);
+        if (spinIdx >= 0) {
+          this.activeSpinRotations.splice(spinIdx, 1);
+        }
 
         let existingLotMesh = this.lotVehicleMeshes.get(v.id) ?? null;
         if (existingLotMesh) {
           this.lotGroup.remove(existingLotMesh);
           this.lotVehicleMeshes.delete(v.id);
           this.lotVehicleSignatures.delete(v.id);
-          existingLotMesh.visible = true;
-          if (completedEmergeBaseScale) {
-            existingLotMesh.scale.copy(completedEmergeBaseScale);
+          if (v.fogged) {
+            // Fogged vehicles shed their grey smoke cloud & reveal true color on dispatch
+            const p = this.vehicleCenterToWorld(v, prevState.grid);
+            this.vfx.spawnExhaustPuff(new THREE.Vector3(p.x, 0.35, p.z));
+            existingLotMesh = null;
+          } else {
+            existingLotMesh.visible = true;
+            if (completedEmergeBaseScale) {
+              existingLotMesh.scale.copy(completedEmergeBaseScale);
+            }
+            this.setVehicleBodyCastShadow(existingLotMesh, false);
           }
-          this.setVehicleBodyCastShadow(existingLotMesh, false);
         } else if (this.lotInstancedRenderer.hasVehicle(v.id)) {
           this.hideInstancedVehicle(v.id);
           existingLotMesh = assetLibrary.createVehicleInstance({
@@ -983,6 +1041,7 @@ export class BusSceneController {
             mysteryHidden: false,
             showArrow: true,
             directionYaw: this.vehicleYaw(v),
+            bidirectional: v.bidirectional,
           });
         }
 
@@ -1125,9 +1184,58 @@ export class BusSceneController {
       }
     }
 
+    // Queue smooth 180° turntable spin animations for rotated (↻) vehicles BEFORE syncLotIncremental
+    // so syncLotIncremental preserves each spinning vehicle's current animated yaw instead of snapping!
+    if (rotatedIds.size > 0 && prevState && !isLevelChange && !isUndo) {
+      for (const vid of rotatedIds) {
+        const prevV = prevState.vehicles.find((item) => item.id === vid);
+        const nextV = nextState.vehicles.find((item) => item.id === vid);
+        if (!prevV || !nextV) continue;
+
+        const existingMesh = this.lotVehicleMeshes.get(vid);
+        const existingIdx = this.activeSpinRotations.findIndex((s) => s.vehicleId === vid);
+        const startYaw =
+          existingIdx >= 0 && existingMesh
+            ? existingMesh.rotation.y
+            : existingIdx >= 0
+              ? this.activeSpinRotations[existingIdx].targetYaw
+              : this.vehicleYaw(prevV);
+        if (existingIdx >= 0) {
+          this.activeSpinRotations.splice(existingIdx, 1);
+        }
+
+        const endYawCanonical = this.vehicleYaw(nextV);
+        const twoPi = Math.PI * 2;
+        let cwDelta = ((startYaw - endYawCanonical) % twoPi + twoPi) % twoPi;
+        if (cwDelta < 0.05) {
+          cwDelta = Math.PI;
+        }
+        const targetYaw = startYaw - cwDelta;
+
+        this.activeSpinRotations.push({
+          vehicleId: vid,
+          startYaw,
+          targetYaw,
+          elapsed: 0,
+          duration: 0.34,
+        });
+
+        const pos = this.vehicleCenterToWorld(nextV, nextState.grid);
+        this.vfx.spawnExhaustPuff(new THREE.Vector3(pos.x, 0.22, pos.z));
+      }
+    }
+
     const transientExcludeIds =
-      poppedIds.size > 0 || garageSpawnByVehicle.size > 0 || liftSpawnIds.size > 0
-        ? new Set<string>([...poppedIds, ...garageSpawnByVehicle.keys(), ...liftSpawnIds])
+      poppedIds.size > 0 ||
+      garageSpawnByVehicle.size > 0 ||
+      liftSpawnIds.size > 0 ||
+      rotatedIds.size > 0
+        ? new Set<string>([
+            ...poppedIds,
+            ...garageSpawnByVehicle.keys(),
+            ...liftSpawnIds,
+            ...rotatedIds,
+          ])
         : undefined;
     this.syncLotIncremental(nextState, isLevelChange || isUndo, transientExcludeIds);
     this.syncStaticBaysIncremental(nextState);
@@ -1321,6 +1429,9 @@ export class BusSceneController {
     for (const r of this.activeLiftRises) {
       if (r.vehicleId === vehicleId) return true;
     }
+    for (const s of this.activeSpinRotations) {
+      if (s.vehicleId === vehicleId) return true;
+    }
     for (const p of this.activePops) {
       if (
         p.mesh.userData?.vehicleId === vehicleId &&
@@ -1498,24 +1609,41 @@ export class BusSceneController {
     }
 
     // 2. Garages: diff by id and update count badge texture in-place
+    // Keep garages standing while queue > 0 OR while waiting for their final spawned car to park!
     const activeGarageIds = new Set<string>();
     for (const garage of state.garages) {
-      if (garage.queue.length <= 0) continue;
+      const isLive = garage.queue.length > 0 || Boolean(garage.pendingClearVehicleId);
+      if (!isLive) continue;
       activeGarageIds.add(garage.id);
       const existing = this.lotGarageMeshes.get(garage.id);
       if (existing) {
         const prevCount = this.lotGarageCounts.get(garage.id);
         if (prevCount !== garage.queue.length) {
-          assetLibrary.updateGarageCountBadge(existing, garage.queue.length);
+          if (garage.queue.length > 0) {
+            assetLibrary.updateGarageCountBadge(existing, garage.queue.length);
+            existing.traverse((obj) => {
+              if (obj instanceof THREE.Sprite) obj.visible = true;
+            });
+          } else {
+            // Final car has emerged onto the lot; hide count badge while tunnel stands waiting for it to park
+            existing.traverse((obj) => {
+              if (obj instanceof THREE.Sprite) obj.visible = false;
+            });
+          }
           this.lotGarageCounts.set(garage.id, garage.queue.length);
         }
       } else {
         const mesh = assetLibrary.createGarageInstance(
           garage.exitDirection,
-          garage.queue.length,
+          Math.max(1, garage.queue.length),
           cellSize,
           garage.pose?.angleDeg,
         );
+        if (garage.queue.length === 0) {
+          mesh.traverse((obj) => {
+            if (obj instanceof THREE.Sprite) obj.visible = false;
+          });
+        }
         mesh.userData.garageId = garage.id;
         mesh.position.copy(
           garage.pose
@@ -1596,8 +1724,14 @@ export class BusSceneController {
           if (updatedInPlace) {
             const s = getLotScaleSpec(v.kind, cellSize);
             mesh.scale.set(s.scaleX, s.scaleY, s.scaleZ);
-            mesh.position.copy(pos);
-            mesh.rotation.y = yaw;
+            const activeSpin = this.activeSpinRotations.find((sp) => sp.vehicleId === v.id);
+            if (activeSpin) {
+              mesh.position.x = pos.x;
+              mesh.position.z = pos.z;
+            } else {
+              mesh.position.copy(pos);
+              mesh.rotation.y = yaw;
+            }
             this.lotVehicleSignatures.set(v.id, nextSig);
           } else {
             // Structural change (e.g. Mystery revealed or Shuffle color swap) — recreate just this 1 car
@@ -1623,7 +1757,8 @@ export class BusSceneController {
           const s = getLotScaleSpec(v.kind, cellSize);
           mesh.scale.set(s.scaleX, s.scaleY, s.scaleZ);
           mesh.position.copy(pos);
-          mesh.rotation.y = yaw;
+          const activeSpin = this.activeSpinRotations.find((sp) => sp.vehicleId === v.id);
+          mesh.rotation.y = activeSpin ? activeSpin.startYaw : yaw;
           this.lotGroup.add(mesh);
           this.lotVehicleMeshes.set(v.id, mesh);
           this.lotVehicleSignatures.set(v.id, nextSig);
@@ -2110,6 +2245,7 @@ export class BusSceneController {
         mysteryHidden: false,
         showArrow: true,
         directionYaw: initYaw,
+        bidirectional: v.bidirectional,
       });
 
     // Hide ambulance countdown immediately once rescued out of the lot!
@@ -2137,7 +2273,7 @@ export class BusSceneController {
     const bottomZ = centerZ + halfH + railOffset;
 
     if (v.pose) {
-      // Exact angled exit ray to staggered lot perimeter bounding box [leftRailX, rightRailX] x [approachZ, bottomZ]
+      // Exact angled exit ray along the vehicle's current facing angle
       const { dx, dz } = vehicleForwardXZ(v.direction, v.pose);
       let tExit = 99;
       if (dx > 1e-4) tExit = Math.min(tExit, (rightRailX - startPos.x) / dx);
@@ -2608,8 +2744,8 @@ export class BusSceneController {
       }
     }
 
-    // 4c. Retiring empty garages: stay solidly standing until the final car finishes emerging out of
-    //     the tunnel (just like every earlier car), THEN poof with confetti and shrink away cleanly!
+    // 4c. Retiring empty garages: stay solidly standing until the final car finishes emerging AND
+    //     physically enters/parks in its bay, THEN poof with confetti and shrink away cleanly!
     for (let i = this.activeGarageRetires.length - 1; i >= 0; i--) {
       const ret = this.activeGarageRetires[i];
       const emergingForGarage = this.activeGarageEmerges.find((em) => em.garageId === ret.garageId);
@@ -2621,6 +2757,17 @@ export class BusSceneController {
             }
           });
         }
+        continue;
+      }
+      const finalCarStillDrivingToBay =
+        Boolean(ret.waitForParkedVehicleId) &&
+        this.activeDriving.some(
+          (a) =>
+            a.isIncomingBay &&
+            (a.vehicleId === ret.waitForParkedVehicleId ||
+              a.originalVehicleId === ret.waitForParkedVehicleId),
+        );
+      if (finalCarStillDrivingToBay) {
         continue;
       }
       if (!ret.poofed) {
@@ -2732,6 +2879,27 @@ export class BusSceneController {
       }
     }
 
+    // 5e. 180° turntable spin rotations for bidirectional (↻) vehicles on every bay park
+    for (let i = this.activeSpinRotations.length - 1; i >= 0; i--) {
+      const spin = this.activeSpinRotations[i];
+      const mesh = this.lotVehicleMeshes.get(spin.vehicleId);
+      if (!mesh) {
+        this.activeSpinRotations.splice(i, 1);
+        continue;
+      }
+      spin.elapsed += dt;
+      const t = Math.min(1, spin.elapsed / spin.duration);
+      const eased = this.easeInOutCubic(t);
+      mesh.rotation.y = spin.startYaw + (spin.targetYaw - spin.startYaw) * eased;
+      mesh.position.y = 0;
+      if (t >= 1) {
+        const curV = this.currentState?.vehicles.find((item) => item.id === spin.vehicleId);
+        mesh.rotation.y = curV ? this.vehicleYaw(curV) : spin.targetYaw;
+        mesh.position.y = 0;
+        this.activeSpinRotations.splice(i, 1);
+      }
+    }
+
     // 6. Notify App once all driving, boarding, departing, and garage animations have cleanly settled.
     // On 'lost', treat off-apron held vehicles (waitingAtApron) as settled so loss modals don't stall 15s.
     const isLost = this.currentState?.status === 'lost';
@@ -2746,6 +2914,7 @@ export class BusSceneController {
       this.activePinPulls.length > 0 ||
       this.activeLiftRises.length > 0 ||
       this.activeUtilityDrives.length > 0 ||
+      this.activeSpinRotations.length > 0 ||
       Boolean(this.crowd?.hasActiveBoarding());
 
     if (isBusy) {
@@ -2890,9 +3059,18 @@ export class BusSceneController {
       // Frozen vehicles still route to Rust so players see the frozen feedback instead of "Bays busy".
       if (this.currentState && this.getFreeVisualBayCount() <= 0) {
         const v = this.currentState.vehicles.find((item) => item.id === selectedVid);
+        const isClamped = Boolean(
+          v &&
+            this.currentState.clamps?.some(
+              (c) => c.remainingDepartures > 0 && c.targetVehicleIds.includes(v.id),
+            ),
+        );
         if (
           v &&
-          ((v.frozenDepartures ?? 0) > 0 || v.kind === 'bulldozer' || v.kind === 'fireTruck')
+          ((v.frozenDepartures ?? 0) > 0 ||
+            isClamped ||
+            v.kind === 'bulldozer' ||
+            v.kind === 'fireTruck')
         ) {
           this.callbacks.onTapVehicle(selectedVid);
           return;
@@ -2962,6 +3140,7 @@ export class BusSceneController {
     grid: GridSize,
     cellSize: number,
     waitForFinalEmerge = false,
+    waitForParkedVehicleId?: string,
   ): void {
     if (this.activeGarageRetires.some((r) => r.garageId === garage.id)) {
       return;
@@ -2997,16 +3176,17 @@ export class BusSceneController {
       baseScale: retiringMesh.scale.clone(),
       pos: p.clone(),
       elapsed: 0,
-      holdDuration: 0.24,
+      holdDuration: waitForParkedVehicleId ? 0.04 : 0.24,
       shrinkDuration: 0.2,
       poofed: false,
+      waitForParkedVehicleId,
     });
   }
 
   private reconcileGaragesOnSync(nextState: GameState, prevState: GameState): void {
     const activeGarageIds = new Set<string>();
     for (const g of nextState.garages) {
-      if (g.queue.length > 0) {
+      if (g.queue.length > 0 || Boolean(g.pendingClearVehicleId)) {
         activeGarageIds.add(g.id);
       }
     }
@@ -3025,11 +3205,11 @@ export class BusSceneController {
     const cellSize = this.computeCellSize(prevState.grid);
     for (const prevG of prevState.garages) {
       if (!activeGarageIds.has(prevG.id)) {
-        this.retireGarage(prevG, prevState.grid, cellSize);
+        this.retireGarage(prevG, prevState.grid, cellSize, false, prevG.pendingClearVehicleId);
       }
     }
     for (const nextG of nextState.garages) {
-      if (nextG.queue.length <= 0) {
+      if (nextG.queue.length <= 0 && !nextG.pendingClearVehicleId) {
         this.retireGarage(nextG, nextState.grid, cellSize);
       }
     }
@@ -3136,10 +3316,7 @@ export class BusSceneController {
 
       const dx = wx - px;
       const dz = wz - pz;
-      const cos = Math.cos(-yaw);
-      const sin = Math.sin(-yaw);
-      const localX = dx * cos - dz * sin;
-      const localZ = dx * sin + dz * cos;
+      const { localX, localZ } = worldOffsetToLocalXZ(dx, dz, yaw);
 
       const spec = VEHICLE_NATIVE_SPECS[v.kind];
       const halfW = spec.nativeW * Math.abs(sx) * 0.56;
@@ -3192,6 +3369,7 @@ export class BusSceneController {
     this.activePinPulls.length = 0;
     this.activePinShakes.length = 0;
     this.activeLiftRises.length = 0;
+    this.activeSpinRotations.length = 0;
     for (const anim of this.activeUtilityDrives) {
       this.animGroup.remove(anim.mesh);
     }
@@ -3375,6 +3553,7 @@ export class BusSceneController {
     this.activePinShakes.length = 0;
     this.activeLiftRises.length = 0;
     this.activeUtilityDrives.length = 0;
+    this.activeSpinRotations.length = 0;
     this.pullPinMeshes.clear();
     this.wideCanopySig = '';
     this.liftPlatformsSig = '';
@@ -3425,7 +3604,7 @@ export class BusSceneController {
   private syncWideGarageCanopies(state: GameState, cellSize: number): void {
     const buckets = new Map<string, GarageState[]>();
     for (const g of state.garages) {
-      if (g.queue.length <= 0 || !g.wideGroup) continue;
+      if ((g.queue.length <= 0 && !g.pendingClearVehicleId) || !g.wideGroup) continue;
       const list = buckets.get(g.wideGroup) ?? [];
       list.push(g);
       buckets.set(g.wideGroup, list);
@@ -3507,7 +3686,7 @@ export class BusSceneController {
     if (activeLifts.length === 0) return;
 
     if (!this.liftPadMat) {
-      this.liftPadMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+      this.liftPadMat = new THREE.MeshLambertMaterial({ map: getLiftPadTexture() });
     }
     if (!this.liftBorderMat) {
       this.liftBorderMat = new THREE.MeshLambertMaterial({ color: 0xd4a442 });
@@ -3619,18 +3798,17 @@ export class BusSceneController {
     for (const pin of pins) {
       const center = this.freeformPoseToWorld(pin.pose, this.currentState.grid);
       const yaw = angleDegToYaw(pin.pose.angleDeg);
-      const dx = hit.x - center.x;
-      const dz = hit.z - center.z;
-      const cos = Math.cos(-yaw);
-      const sin = Math.sin(-yaw);
-      const localX = dx * cos - dz * sin;
-      const localZ = dx * sin + dz * cos;
+      const { localX, localZ } = worldOffsetToLocalXZ(hit.x - center.x, hit.z - center.z, yaw);
 
-      const halfW = 0.42 * cellSize;
-      const halfL = ((pin.lengthMilli / 1000) * 0.5 + 0.48) * cellSize;
-      if (Math.abs(localX) <= halfW && Math.abs(localZ) <= halfL) {
+      const halfW = 0.46 * cellSize;
+      const halfL = (pin.lengthMilli / 1000) * 0.5 * cellSize;
+      const minZ = -halfL - 0.72 * cellSize;
+      const maxZ = halfL + 0.34 * cellSize;
+      if (Math.abs(localX) <= halfW && localZ >= minZ && localZ <= maxZ) {
+        const midZ = (minZ + maxZ) * 0.5;
+        const spanZ = (maxZ - minZ) * 0.5;
         const nx = localX / halfW;
-        const nz = localZ / halfL;
+        const nz = (localZ - midZ) / spanZ;
         const normDistSq = nx * nx + nz * nz;
         if (normDistSq < bestNormDistSq) {
           bestNormDistSq = normDistSq;
@@ -3703,9 +3881,11 @@ export class BusSceneController {
 
   private syncClamps(state: GameState, cellSize: number): void {
     const activeClamps = (state.clamps ?? []).filter((c) => c.remainingDepartures > 0);
+    const presentIds = new Set(state.vehicles.map((v) => v.id));
     const sigParts: string[] = [];
     for (const c of activeClamps) {
-      sigParts.push(`${c.id}:${c.remainingDepartures}:${c.targetVehicleIds.join(',')}`);
+      const liveTargets = c.targetVehicleIds.filter((vid) => presentIds.has(vid));
+      sigParts.push(`${c.id}:${c.remainingDepartures}:${liveTargets.join(',')}`);
     }
     const nextSig = `${sigParts.join('|')}|${cellSize.toFixed(4)}`;
     if (nextSig === this.clampsSig) return;

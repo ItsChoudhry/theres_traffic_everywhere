@@ -84,6 +84,7 @@ pub fn init_level(level: &LevelDefinition) -> GameState {
             pose: g.pose.map(normalize_pose),
             wide_group: g.wide_group.clone(),
             queue: g.queue.clone(),
+            pending_clear_vehicle_id: None,
         })
         .collect();
 
@@ -464,6 +465,7 @@ fn handle_dispatch(current: &GameState, vehicle_id: &str) -> MoveResult {
     }
 
     next.move_count += 1;
+    flip_spin_vehicles(&mut next, &mut events);
     tick_ambulance_countdowns(&mut next, &mut events);
 
     settle_board(&mut next, &vacated_cells, &vacated_obbs, &mut events);
@@ -530,11 +532,21 @@ fn handle_air_lift(current: &GameState, vehicle_id: &str) -> MoveResult {
     let Some(v_idx) = current.vehicles.iter().position(|v| v.id == vehicle_id) else {
         return unchanged(current);
     };
+    if current.vehicles[v_idx].kind.is_utility() {
+        return unchanged(current);
+    }
 
     let mut next = current.clone();
     let mut events = Vec::new();
 
-    let vehicle = next.vehicles.remove(v_idx);
+    let mut vehicle = next.vehicles.remove(v_idx);
+    if vehicle.fogged {
+        vehicle.fogged = false;
+        events.push(SimulationEvent::FogCleared {
+            vehicle_id: vehicle.id.clone(),
+        });
+    }
+    detach_vehicle_from_clamps(&mut next, &vehicle.id, &mut events);
     let vacated_cells = vehicle.cells();
     let vacated_obbs = vec![Obb2D::from_vehicle(&vehicle)];
 
@@ -572,6 +584,7 @@ fn handle_air_lift(current: &GameState, vehicle_id: &str) -> MoveResult {
         via_air_lift: true,
     });
 
+    flip_spin_vehicles(&mut next, &mut events);
     settle_board(&mut next, &vacated_cells, &vacated_obbs, &mut events);
 
     MoveResult {
@@ -602,11 +615,21 @@ fn handle_vip_lift(current: &GameState, vehicle_id: &str) -> MoveResult {
     let Some(v_idx) = current.vehicles.iter().position(|v| v.id == vehicle_id) else {
         return unchanged(current);
     };
+    if current.vehicles[v_idx].kind.is_utility() {
+        return unchanged(current);
+    }
 
     let mut next = current.clone();
     let mut events = Vec::new();
 
-    let vehicle = next.vehicles.remove(v_idx);
+    let mut vehicle = next.vehicles.remove(v_idx);
+    if vehicle.fogged {
+        vehicle.fogged = false;
+        events.push(SimulationEvent::FogCleared {
+            vehicle_id: vehicle.id.clone(),
+        });
+    }
+    detach_vehicle_from_clamps(&mut next, &vehicle.id, &mut events);
     let vacated_cells = vehicle.cells();
     let vacated_obbs = vec![Obb2D::from_vehicle(&vehicle)];
 
@@ -642,6 +665,7 @@ fn handle_vip_lift(current: &GameState, vehicle_id: &str) -> MoveResult {
         via_air_lift: true,
     });
 
+    flip_spin_vehicles(&mut next, &mut events);
     settle_board(&mut next, &vacated_cells, &vacated_obbs, &mut events);
 
     MoveResult {
@@ -666,6 +690,7 @@ fn handle_shuffle(current: &GameState, seed: u64) -> MoveResult {
         crate::types::VehicleKind::Car,
         crate::types::VehicleKind::Van,
         crate::types::VehicleKind::Bus,
+        crate::types::VehicleKind::Coach,
     ] {
         let indices: Vec<usize> = next
             .vehicles
@@ -847,6 +872,48 @@ fn handle_sort_queue(current: &GameState) -> MoveResult {
     }
 }
 
+/// Removes a lifted vehicle from any active clamp's target list; if a clamp loses all
+/// remaining targets, release and remove the clamp cleanly.
+fn detach_vehicle_from_clamps(
+    state: &mut GameState,
+    vehicle_id: &str,
+    events: &mut Vec<SimulationEvent>,
+) {
+    if state.clamps.is_empty() {
+        return;
+    }
+    let mut kept = Vec::with_capacity(state.clamps.len());
+    for mut clamp in std::mem::take(&mut state.clamps) {
+        clamp.target_vehicle_ids.retain(|id| id != vehicle_id);
+        if clamp.target_vehicle_ids.is_empty() {
+            events.push(SimulationEvent::ClampReleased { clamp_id: clamp.id });
+        } else {
+            kept.push(clamp);
+        }
+    }
+    state.clamps = kept;
+}
+
+/// Rotates every remaining `bidirectional` (↻) lot vehicle by 180° in place whenever
+/// a vehicle is parked into a bay.
+fn flip_spin_vehicles(state: &mut GameState, events: &mut Vec<SimulationEvent>) {
+    let mut rotated_ids = Vec::new();
+    for v in &mut state.vehicles {
+        if v.bidirectional {
+            v.direction = v.direction.opposite();
+            if let Some(ref mut p) = v.pose {
+                p.angle_deg = ((p.angle_deg + 180) % 360 + 360) % 360;
+            }
+            rotated_ids.push(v.id.clone());
+        }
+    }
+    if !rotated_ids.is_empty() {
+        events.push(SimulationEvent::VehiclesRotated {
+            vehicle_ids: rotated_ids,
+        });
+    }
+}
+
 fn settle_board(
     state: &mut GameState,
     vacated_cells: &[GridPoint],
@@ -855,11 +922,13 @@ fn settle_board(
 ) {
     let mut all_vac_cells = vacated_cells.to_vec();
     let mut all_vac_obbs = vacated_obbs.to_vec();
+    trigger_ready_lifts(state, events);
     spawn_ready_garages(state, &mut all_vac_cells, &mut all_vac_obbs, events);
     clear_nearby_fog(state, &all_vac_obbs, events);
-    trigger_ready_lifts(state, events);
     reveal_mystery_vehicles(state, &all_vac_cells, &all_vac_obbs, events);
     resolve_boarding_cascade(state, events);
+    // Re-check mystery reveals after departures may have thawed ice or released clamps!
+    reveal_mystery_vehicles(state, &all_vac_cells, &all_vac_obbs, events);
     evaluate_terminal_status(state, events);
 }
 
@@ -975,6 +1044,32 @@ fn spawn_ready_garages(
     events: &mut Vec<SimulationEvent>,
 ) {
     loop {
+        let mut progressed = false;
+
+        // First, retire any emptied garage whose final spawned vehicle has now left the lot (parked in a bay)
+        let mut g_remove = 0usize;
+        while g_remove < state.garages.len() {
+            let ready_to_clear = state.garages[g_remove].queue.is_empty()
+                && match state.garages[g_remove].pending_clear_vehicle_id.as_deref() {
+                    None => true,
+                    Some(vid) => !state.vehicles.iter().any(|v| v.id == vid),
+                };
+            if ready_to_clear {
+                let removed = state.garages.remove(g_remove);
+                vacated_cells.push(GridPoint {
+                    x: removed.x,
+                    y: removed.y,
+                });
+                vacated_obbs.push(Obb2D::from_garage(&removed));
+                events.push(SimulationEvent::GarageCleared {
+                    garage_id: removed.id,
+                });
+                progressed = true;
+            } else {
+                g_remove += 1;
+            }
+        }
+
         let mut spawned_any = false;
         let freeform = is_freeform_board(state) || state.garages.iter().any(|g| g.pose.is_some());
         let occupied = if freeform {
@@ -1084,29 +1179,24 @@ fn spawn_ready_garages(
 
             if clear {
                 let garage_id = state.garages[g_idx].id.clone();
+                let spawned_id = candidate.id.clone();
                 state.garages[g_idx].queue.remove(0);
                 events.push(SimulationEvent::GarageSpawned {
                     garage_id: garage_id.clone(),
                     vehicle: candidate.clone(),
                 });
                 state.vehicles.push(candidate);
-                // Once all queued vehicles have emerged, the garage/lift disappears and unblocks
-                // any vehicles whose exit ray was pointing through it!
+                // When the final car emerges, keep the garage standing until that last car is
+                // dispatched and parked into a bay!
                 if state.garages[g_idx].queue.is_empty() {
-                    let removed = state.garages.remove(g_idx);
-                    vacated_cells.push(GridPoint {
-                        x: removed.x,
-                        y: removed.y,
-                    });
-                    vacated_obbs.push(Obb2D::from_garage(&removed));
-                    events.push(SimulationEvent::GarageCleared { garage_id });
+                    state.garages[g_idx].pending_clear_vehicle_id = Some(spawned_id);
                 }
                 spawned_any = true;
                 break; // Rebuild occupancy map before next spawn check
             }
         }
 
-        if !spawned_any {
+        if !spawned_any && !progressed {
             break;
         }
     }
@@ -1482,15 +1572,15 @@ pub(crate) fn resolve_group_exit_order(
     let mut exit_order = Vec::with_capacity(group.len());
 
     while !remaining.is_empty() {
-        let mut peeled_idx = None;
+        let mut peeled: Option<usize> = None;
         for (idx, v) in remaining.iter().enumerate() {
             if first_blocker_for_vehicle(state, v, &occupied, &ignored_vehicle_ids).is_none() {
-                peeled_idx = Some(idx);
+                peeled = Some(idx);
                 break;
             }
         }
 
-        match peeled_idx {
+        match peeled {
             Some(idx) => {
                 let v = remaining.remove(idx);
                 ignored_vehicle_ids.insert(v.id.clone());
@@ -1514,18 +1604,7 @@ pub(crate) fn first_blocker_for_vehicle(
     occupied: &HashMap<GridPoint, CellOccupant>,
     ignored_vehicle_ids: &HashSet<String>,
 ) -> Option<BlockerHit> {
-    let forward = first_blocker_single_direction(state, vehicle, occupied, ignored_vehicle_ids);
-    if forward.is_some() && vehicle.bidirectional {
-        let mut rev = vehicle.clone();
-        rev.direction = rev.direction.opposite();
-        if let Some(ref mut p) = rev.pose {
-            p.angle_deg = ((p.angle_deg + 180) % 360 + 360) % 360;
-        }
-        if first_blocker_single_direction(state, &rev, occupied, ignored_vehicle_ids).is_none() {
-            return None;
-        }
-    }
-    forward
+    first_blocker_single_direction(state, vehicle, occupied, ignored_vehicle_ids)
 }
 
 fn closest_pin_hit(mover: &Obb2D, pull_pins: &[PullPinState]) -> Option<f64> {

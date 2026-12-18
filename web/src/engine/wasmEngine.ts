@@ -14,6 +14,7 @@ interface WasmSessionLike {
   load_state(stateJson: string): void;
   apply_action(actionJson: string): string;
   get_unblocked_vehicles(): string;
+  get_pullable_pin_ids?(): string;
   solve_from_current(maxStates: number): string;
 }
 
@@ -73,6 +74,19 @@ function createWasmEngineFacade(): PuzzleEngine {
       }
       const raw = wasmPkg.wasm_get_unblocked_vehicles(JSON.stringify(state));
       return JSON.parse(raw) as string[];
+    },
+
+    getPullablePinIds(state: GameState): string[] {
+      if (session && state === syncedStateRef && typeof session.get_pullable_pin_ids === 'function') {
+        const raw = session.get_pullable_pin_ids();
+        return JSON.parse(raw) as string[];
+      }
+      const fn = (wasmPkg as unknown as { wasm_get_pullable_pin_ids?: (s: string) => string })
+        .wasm_get_pullable_pin_ids;
+      if (typeof fn === 'function') {
+        return JSON.parse(fn(JSON.stringify(state))) as string[];
+      }
+      return [];
     },
 
     validateLevel(level: LevelDefinition): ValidationReport {

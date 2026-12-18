@@ -684,8 +684,8 @@ mod tests {
         assert!(!hidden.revealed);
         assert_eq!(s0.garages[0].queue.len(), 1);
 
-        // Dispatch blocker -> garage spawns 'spawned' at (1,1)-(2,1) facing E and disappears,
-        // while 'hidden' at (1,3) facing N is STILL blocked by 'spawned' at (1,1) so it MUST stay hidden (?)!
+        // Dispatch blocker -> garage spawns 'spawned' at (1,1)-(2,1) facing E, and g1 STAYS standing
+        // until 'spawned' is parked into a bay; 'hidden' at (1,3) is STILL blocked by 'spawned' -> stays hidden!
         let s1 = apply_action(
             &s0,
             &GameAction::DispatchVehicle {
@@ -696,24 +696,30 @@ mod tests {
             .events
             .iter()
             .any(|e| matches!(e, SimulationEvent::GarageSpawned { .. })));
-        assert!(s1
-            .events
-            .iter()
-            .any(|e| matches!(e, SimulationEvent::GarageCleared { garage_id } if garage_id == "g1")));
-        assert!(s1.state.garages.is_empty(), "Emptied garage must disappear from the board");
+        assert!(
+            !s1.events.iter().any(|e| matches!(e, SimulationEvent::GarageCleared { .. })),
+            "Garage must stay standing until its final spawned car is dispatched into a bay"
+        );
+        assert_eq!(s1.state.garages.len(), 1);
+        assert_eq!(s1.state.garages[0].pending_clear_vehicle_id.as_deref(), Some("spawned"));
         let hidden_after_s1 = s1.state.vehicles.iter().find(|v| v.id == "hidden").unwrap();
         assert!(
             !hidden_after_s1.revealed,
             "Mystery car must NOT reveal while still blocked by 'spawned'"
         );
 
-        // Dispatch 'spawned' -> NOW 'hidden' has a completely clear path to a bay and reveals!
+        // Dispatch 'spawned' into a bay -> NOW garage disappears AND 'hidden' reveals!
         let s2 = apply_action(
             &s1.state,
             &GameAction::DispatchVehicle {
                 vehicle_id: "spawned".to_string(),
             },
         );
+        assert!(s2
+            .events
+            .iter()
+            .any(|e| matches!(e, SimulationEvent::GarageCleared { garage_id } if garage_id == "g1")));
+        assert!(s2.state.garages.is_empty(), "Garage must disappear once its last car is parked");
         assert!(s2
             .events
             .iter()
@@ -812,17 +818,32 @@ mod tests {
         );
         assert!(!blocked.changed);
 
-        // Clear 'front' -> g1 spawns 'g1_a' AND disappears -> 'trapped' is NOW unblocked!
+        // Clear 'front' -> g1 spawns 'g1_a', and g1 STAYS standing until 'g1_a' is parked!
         let s1 = apply_action(
             &s0,
             &GameAction::DispatchVehicle { vehicle_id: "front".to_string() },
         );
-        assert!(s1.state.garages.is_empty());
-        let s2 = apply_action(
+        assert_eq!(s1.state.garages.len(), 1);
+        assert_eq!(s1.state.garages[0].pending_clear_vehicle_id.as_deref(), Some("g1_a"));
+        // 'trapped' stays blocked until 'g1_a' actually enters a bay and clears g1
+        let still_blocked = apply_action(
             &s1.state,
             &GameAction::DispatchVehicle { vehicle_id: "trapped".to_string() },
         );
-        assert!(s2.changed, "Vehicle behind emptied garage must now be unblocked!");
+        assert!(!still_blocked.changed);
+
+        // Dispatch 'g1_a' into a bay -> NOW g1 disappears -> 'trapped' is unblocked!
+        let s2 = apply_action(
+            &s1.state,
+            &GameAction::DispatchVehicle { vehicle_id: "g1_a".to_string() },
+        );
+        assert!(s2.state.garages.is_empty());
+        assert!(s2.events.iter().any(|e| matches!(e, SimulationEvent::GarageCleared { garage_id } if garage_id == "g1")));
+        let s3 = apply_action(
+            &s2.state,
+            &GameAction::DispatchVehicle { vehicle_id: "trapped".to_string() },
+        );
+        assert!(s3.changed, "Vehicle behind emptied garage must unblock once last garage car parks!");
 
         let sol = solve_level(&level, 2_000);
         assert!(sol.solvable);
@@ -946,29 +967,26 @@ mod tests {
         assert_eq!((c2.x, c2.y), (3, 2));
 
         // Dispatch c2 (second-to-last) -> c3 (last) emerges in EXACT SAME exit slot (3,2), NOT (2,2),
-        // GarageSpawned(c3) precedes GarageCleared(g_ortho), garage vanishes, and 'behind' unblocks!
+        // AND garage STAYS standing until c3 is dispatched into a bay!
         let s3 = apply_action(
             &s2.state,
             &GameAction::DispatchVehicle { vehicle_id: "c2".to_string() },
         );
         let c3 = s3.state.vehicles.iter().find(|v| v.id == "c3").unwrap();
         assert_eq!((c3.x, c3.y), (3, 2), "Last car must emerge into the same exit slot as c2");
-        assert!(s3.state.garages.is_empty(), "Emptied garage must clear cleanly");
+        assert_eq!(s3.state.garages.len(), 1, "Garage must stay standing while last car sits on the lot");
+        assert_eq!(s3.state.garages[0].pending_clear_vehicle_id.as_deref(), Some("c3"));
+        assert!(s3.events.iter().any(|e| matches!(e, SimulationEvent::GarageSpawned { garage_id, vehicle } if garage_id == "g_ortho" && vehicle.id == "c3")));
+        assert!(!s3.events.iter().any(|e| matches!(e, SimulationEvent::GarageCleared { .. })), "GarageCleared must wait until c3 parks");
 
-        let spawn_idx = s3
-            .events
-            .iter()
-            .position(|e| matches!(e, SimulationEvent::GarageSpawned { garage_id, vehicle } if garage_id == "g_ortho" && vehicle.id == "c3"))
-            .expect("GarageSpawned for c3 must be emitted");
-        let clear_idx = s3
-            .events
-            .iter()
-            .position(|e| matches!(e, SimulationEvent::GarageCleared { garage_id } if garage_id == "g_ortho"))
-            .expect("GarageCleared for g_ortho must be emitted");
-        assert!(
-            spawn_idx < clear_idx,
-            "GarageSpawned(c3) must precede GarageCleared(g_ortho)"
+        // Dispatch c3 (last car) into a bay -> NOW garage clears cleanly and 'behind' unblocks!
+        let s4 = apply_action(
+            &s3.state,
+            &GameAction::DispatchVehicle { vehicle_id: "c3".to_string() },
         );
+        assert!(s4.state.garages.is_empty(), "Garage must clear once its final car is parked");
+        assert!(s4.events.iter().any(|e| matches!(e, SimulationEvent::GarageCleared { garage_id } if garage_id == "g_ortho")));
+        assert!(get_unblocked_vehicle_ids(&s4.state).contains(&"behind".to_string()));
 
         let solve_ortho = solve_level(&ortho_level, 5_000);
         assert!(solve_ortho.solvable, "3-car ortho garage level must remain solvable without lockup");
@@ -1071,7 +1089,12 @@ mod tests {
         );
         let a3_pose = a3.state.vehicles.iter().find(|v| v.id == "a3").unwrap().pose;
         assert_eq!(a3_pose, a2_pose, "Angled last car must spawn at exact same pose as a2");
-        assert!(a3.state.garages.is_empty());
+        assert_eq!(a3.state.garages.len(), 1, "Angled garage stays standing until a3 is parked");
+        let a4 = apply_action(
+            &a3.state,
+            &GameAction::DispatchVehicle { vehicle_id: "a3".to_string() },
+        );
+        assert!(a4.state.garages.is_empty(), "Angled garage disappears once a3 is parked");
 
         let solve_angled = solve_level(&angled_level, 5_000);
         assert!(solve_angled.solvable, "Angled 3-car garage level must remain solvable without lockup");
@@ -2128,28 +2151,89 @@ mod tests {
     }
 
     #[test]
-    fn bidirectional_vehicle_exits_reverse_when_forward_blocked() {
-        let mut level = make_test_level("test-bidir", 4, 6, 6);
-        level.walls = vec![GridPoint { x: 2, y: 0 }];
-        let mut v = make_test_vehicle("bi", VehicleKind::Car, ColorId::Red, 2, 1, Direction::N);
-        v.bidirectional = true;
-        level.vehicles = vec![v];
-        level.passenger_runs = vec![PassengerRun { color: ColorId::Red, count: 8 }];
+    fn spin_vehicles_rotate_180_on_every_bay_park_and_unblock_when_facing_out() {
+        let mut level = make_test_level("test-spin-180", 4, 7, 7);
+        // Wall at (3, 0) blocks 'spin1' initially while it faces North; South is open!
+        level.walls = vec![GridPoint { x: 3, y: 0 }];
+        let mut spin1 = make_test_vehicle("spin1", VehicleKind::Car, ColorId::Red, 3, 1, Direction::N);
+        spin1.bidirectional = true;
+        spin1.pose = Some(FreeformPose {
+            x_milli: 3500,
+            y_milli: 2000,
+            angle_deg: 270, // facing North
+        });
+        let helper1 = make_test_vehicle("h1", VehicleKind::Car, ColorId::Blue, 0, 1, Direction::N);
+        let mut helper1 = helper1;
+        helper1.pose = Some(FreeformPose {
+            x_milli: 500,
+            y_milli: 2000,
+            angle_deg: 270,
+        });
+        let mut helper2 = make_test_vehicle("h2", VehicleKind::Car, ColorId::Green, 5, 1, Direction::N);
+        helper2.pose = Some(FreeformPose {
+            x_milli: 5500,
+            y_milli: 2000,
+            angle_deg: 270,
+        });
+        let mut dozer = make_test_vehicle("dozer", VehicleKind::Bulldozer, ColorId::Yellow, 1, 4, Direction::S);
+        dozer.pose = Some(FreeformPose {
+            x_milli: 1500,
+            y_milli: 5000,
+            angle_deg: 90,
+        });
+
+        level.vehicles = vec![spin1, helper1, helper2, dozer];
+        level.passenger_runs = vec![
+            PassengerRun { color: ColorId::Blue, count: 8 },
+            PassengerRun { color: ColorId::Red, count: 8 },
+            PassengerRun { color: ColorId::Green, count: 8 },
+        ];
 
         assert!(validate_level(&level).valid);
         let s0 = init_level(&level);
-        assert_eq!(get_unblocked_vehicle_ids(&s0), vec!["bi"]);
 
-        // Dispatching succeeds via reverse (South) since North is blocked by wall at (2,0)
-        let res = apply_action(&s0, &GameAction::DispatchVehicle { vehicle_id: "bi".into() });
-        assert!(res.changed);
-        assert_eq!(res.state.status, GameStatus::Won);
+        // Turn 0: spin1 faces North into wall -> BLOCKED (cannot reverse out without spinning first!)
+        assert!(!get_unblocked_vehicle_ids(&s0).contains(&"spin1".to_string()));
+        let blk = apply_action(&s0, &GameAction::DispatchVehicle { vehicle_id: "spin1".into() });
+        assert!(!blk.changed);
 
-        // Now verify it blocks when BOTH ends are walled off
-        level.walls.push(GridPoint { x: 2, y: 5 });
-        let s_trapped = init_level(&level);
-        assert_eq!(s_trapped.status, GameStatus::Lost);
-        assert_eq!(s_trapped.loss_reason, Some(LossReason::GridDeadlock));
+        // Dispatching a utility vehicle (Bulldozer) does NOT park in a bay -> must NOT spin spin1!
+        let s_doz = apply_action(&s0, &GameAction::DispatchVehicle { vehicle_id: "dozer".into() });
+        assert!(s_doz.changed);
+        assert!(!s_doz.events.iter().any(|e| matches!(e, SimulationEvent::VehiclesRotated { .. })));
+        let spin_after_dozer = s_doz.state.vehicles.iter().find(|v| v.id == "spin1").unwrap();
+        assert_eq!(spin_after_dozer.direction, Direction::N);
+        assert_eq!(spin_after_dozer.pose.unwrap().angle_deg, 270);
+
+        // Park h1 into a bay -> emits VehiclesRotated(["spin1"]), rotates spin1 180° to South (90°)!
+        let s1 = apply_action(&s_doz.state, &GameAction::DispatchVehicle { vehicle_id: "h1".into() });
+        assert!(s1.changed);
+        assert!(s1.events.iter().any(|e| matches!(
+            e,
+            SimulationEvent::VehiclesRotated { vehicle_ids } if vehicle_ids == &vec!["spin1".to_string()]
+        )));
+        let spin_flipped = s1.state.vehicles.iter().find(|v| v.id == "spin1").unwrap();
+        assert_eq!(spin_flipped.direction, Direction::S);
+        assert_eq!(spin_flipped.pose.unwrap().angle_deg, 90);
+        // Now spin1 faces South (open) -> UNBLOCKED!
+        assert!(get_unblocked_vehicle_ids(&s1.state).contains(&"spin1".to_string()));
+
+        // Parking h2 BEFORE dispatching spin1 spins spin1 another 180° back to North (270°) -> BLOCKED again!
+        let s2_flipback = apply_action(&s1.state, &GameAction::DispatchVehicle { vehicle_id: "h2".into() });
+        let spin_back = s2_flipback.state.vehicles.iter().find(|v| v.id == "spin1").unwrap();
+        assert_eq!(spin_back.direction, Direction::N);
+        assert_eq!(spin_back.pose.unwrap().angle_deg, 270);
+        assert!(!get_unblocked_vehicle_ids(&s2_flipback.state).contains(&"spin1".to_string()));
+
+        // Instead, from s1 dispatch spin1 while facing South -> succeeds, then h2 -> wins!
+        let s2 = apply_action(&s1.state, &GameAction::DispatchVehicle { vehicle_id: "spin1".into() });
+        assert!(s2.changed);
+        let s3 = apply_action(&s2.state, &GameAction::DispatchVehicle { vehicle_id: "h2".into() });
+        assert_eq!(s3.state.status, GameStatus::Won);
+
+        // Solver finds the parity-correct sequence (park one helper -> dispatch spin1 -> park other helper)!
+        let sol = solve_level(&level, 2_000);
+        assert!(sol.solvable, "Solver must track spin orientation parity and solve spin-on-park levels");
     }
 
     #[test]
@@ -2481,6 +2565,237 @@ mod tests {
         let s0 = init_level(&decoded);
         assert_eq!(s0.vehicles.len(), 1);
         assert_eq!(s0.vehicles[0].id, "wv1");
-        assert!(s0.garages.is_empty());
+        assert_eq!(s0.garages.len(), 1);
+        assert_eq!(s0.garages[0].pending_clear_vehicle_id.as_deref(), Some("wv1"));
+        let s1 = apply_action(&s0, &GameAction::DispatchVehicle { vehicle_id: "wv1".into() });
+        assert!(s1.state.garages.is_empty());
+        assert!(s1.events.iter().any(|e| matches!(e, SimulationEvent::GarageCleared { garage_id } if garage_id == "wg1")));
+    }
+
+    #[test]
+    fn air_lift_and_vip_lift_also_rotate_spin_vehicles_180() {
+        let mut level = make_test_level("test-spin-air-vip", 4, 6, 6);
+        let mut bi = make_test_vehicle("bi", VehicleKind::Car, ColorId::Red, 2, 2, Direction::N);
+        bi.bidirectional = true;
+        let c1 = make_test_vehicle("c1", VehicleKind::Car, ColorId::Blue, 0, 0, Direction::N);
+        let c2 = make_test_vehicle("c2", VehicleKind::Car, ColorId::Green, 4, 0, Direction::N);
+        level.vehicles = vec![bi, c1, c2];
+        level.passenger_runs = vec![
+            PassengerRun { color: ColorId::Red, count: 8 },
+            PassengerRun { color: ColorId::Blue, count: 8 },
+            PassengerRun { color: ColorId::Green, count: 8 },
+        ];
+        let s0 = init_level(&level);
+
+        let s1 = apply_action(&s0, &GameAction::UseAirLift { vehicle_id: "c1".into() });
+        assert!(s1.changed);
+        assert!(s1.events.iter().any(|e| matches!(e, SimulationEvent::VehiclesRotated { vehicle_ids } if vehicle_ids == &vec!["bi".to_string()])));
+        assert_eq!(s1.state.vehicles.iter().find(|v| v.id == "bi").unwrap().direction, Direction::S);
+
+        let s2 = apply_action(&s1.state, &GameAction::UseVipLift { vehicle_id: "c2".into() });
+        assert!(s2.changed);
+        assert!(s2.events.iter().any(|e| matches!(e, SimulationEvent::VehiclesRotated { vehicle_ids } if vehicle_ids == &vec!["bi".to_string()])));
+        assert_eq!(s2.state.vehicles.iter().find(|v| v.id == "bi").unwrap().direction, Direction::N);
+    }
+
+    #[test]
+    fn clamped_mystery_reveals_immediately_when_clamp_releases() {
+        let mut level = make_test_level("test-clamp-mystery-reveal", 4, 6, 6);
+        let free1 = make_test_vehicle("free1", VehicleKind::Car, ColorId::Red, 0, 0, Direction::N);
+        let mut myst = make_test_vehicle("m1", VehicleKind::Car, ColorId::Blue, 3, 0, Direction::N);
+        myst.mystery = true;
+        level.vehicles = vec![free1, myst];
+        level.clamps = vec![ClampBlockerDefinition {
+            id: "cl1".into(),
+            target_vehicle_ids: vec!["m1".into()],
+            remaining_departures: 1,
+        }];
+        level.passenger_runs = vec![
+            PassengerRun { color: ColorId::Red, count: 8 },
+            PassengerRun { color: ColorId::Blue, count: 8 },
+        ];
+
+        let s0 = init_level(&level);
+        assert!(!s0.vehicles.iter().find(|v| v.id == "m1").unwrap().revealed);
+
+        // Dispatching free1 departs immediately, releasing clamp -> m1 must reveal on the SAME turn!
+        let s1 = apply_action(&s0, &GameAction::DispatchVehicle { vehicle_id: "free1".into() });
+        assert!(s1.state.vehicles.iter().find(|v| v.id == "m1").unwrap().revealed);
+        assert!(s1.events.iter().any(|e| matches!(
+            e,
+            SimulationEvent::MysteryRevealed { vehicle_id, .. } if vehicle_id == "m1"
+        )));
+    }
+
+    #[test]
+    fn air_lift_and_vip_lift_reject_utility_vehicles() {
+        let mut level = make_test_level("test-utility-no-lift", 4, 6, 6);
+        level.vehicles = vec![
+            make_test_vehicle("dozer", VehicleKind::Bulldozer, ColorId::Yellow, 0, 0, Direction::N),
+            make_test_vehicle("c1", VehicleKind::Car, ColorId::Red, 2, 0, Direction::N),
+        ];
+        level.passenger_runs = vec![PassengerRun { color: ColorId::Red, count: 8 }];
+        let s0 = init_level(&level);
+
+        let air = apply_action(&s0, &GameAction::UseAirLift { vehicle_id: "dozer".into() });
+        assert!(!air.changed);
+        let vip = apply_action(&s0, &GameAction::UseVipLift { vehicle_id: "dozer".into() });
+        assert!(!vip.changed);
+    }
+
+    #[test]
+    fn lift_raises_before_garage_spawns_into_footprint() {
+        let mut level = make_test_level("test-lift-before-garage", 4, 6, 6);
+        // Garage at (0, 2) facing E wants to spawn at (1, 2)..(2, 2).
+        // Lift top car sits at (1, 2) facing S, and lift hidden car also sits at (1, 2) facing S!
+        let top = make_test_vehicle("top1", VehicleKind::Car, ColorId::Red, 1, 2, Direction::S);
+        let hidden = make_test_vehicle("hid1", VehicleKind::Car, ColorId::Blue, 1, 2, Direction::S);
+        level.vehicles = vec![top];
+        level.lift_platforms = vec![LiftPlatformDefinition {
+            id: "lp1".into(),
+            x_milli: 1500,
+            y_milli: 3000,
+            width_milli: 1200,
+            height_milli: 2200,
+            top_vehicle_ids: vec!["top1".into()],
+            hidden_vehicles: vec![hidden],
+        }];
+        level.garages = vec![GarageDefinition {
+            id: "g1".into(),
+            x: 0,
+            y: 2,
+            exit_direction: Direction::E,
+            pose: None,
+            wide_group: None,
+            queue: vec![GarageVehicleSpec {
+                id: "g1_a".into(),
+                kind: VehicleKind::Car,
+                color: ColorId::Green,
+                mystery: false,
+            }],
+        }];
+        level.passenger_runs = vec![
+            PassengerRun { color: ColorId::Red, count: 8 },
+            PassengerRun { color: ColorId::Blue, count: 8 },
+            PassengerRun { color: ColorId::Green, count: 8 },
+        ];
+
+        let s0 = init_level(&level);
+        // Dispatching top1 must raise hid1 FIRST so g1 does NOT spawn g1_a overlapping hid1!
+        let s1 = apply_action(&s0, &GameAction::DispatchVehicle { vehicle_id: "top1".into() });
+        assert!(s1.state.vehicles.iter().any(|v| v.id == "hid1"));
+        assert!(!s1.state.vehicles.iter().any(|v| v.id == "g1_a"));
+        assert_eq!(s1.state.garages.len(), 1);
+
+        // Once hid1 leaves, g1 cleanly spawns g1_a!
+        let s2 = apply_action(&s1.state, &GameAction::DispatchVehicle { vehicle_id: "hid1".into() });
+        assert!(s2.state.vehicles.iter().any(|v| v.id == "g1_a"));
+    }
+
+    #[test]
+    fn shuffle_includes_coaches_and_preserves_conservation() {
+        let mut level = make_test_level("test-shuffle-coaches", 4, 8, 8);
+        level.vehicles = vec![
+            make_test_vehicle("co1", VehicleKind::Coach, ColorId::Red, 0, 0, Direction::N),
+            make_test_vehicle("co2", VehicleKind::Coach, ColorId::Blue, 2, 0, Direction::N),
+        ];
+        level.passenger_runs = vec![
+            PassengerRun { color: ColorId::Red, count: 40 },
+            PassengerRun { color: ColorId::Blue, count: 40 },
+        ];
+        let s0 = init_level(&level);
+        let res = apply_action(&s0, &GameAction::UseShuffle { seed: 7 });
+        assert!(res.changed);
+        let c1 = res.state.vehicles.iter().find(|v| v.id == "co1").unwrap().color;
+        let c2 = res.state.vehicles.iter().find(|v| v.id == "co2").unwrap().color;
+        assert_eq!(c1, ColorId::Blue);
+        assert_eq!(c2, ColorId::Red);
+    }
+
+    #[test]
+    fn air_lift_and_vip_lift_clear_fog_and_detach_clamps() {
+        let mut level = make_test_level("test-lift-fog-clamp", 4, 8, 6);
+        let mut v1 = make_test_vehicle("v1", VehicleKind::Car, ColorId::Red, 0, 0, Direction::N);
+        v1.fogged = true;
+        let mut v2 = make_test_vehicle("v2", VehicleKind::Car, ColorId::Blue, 3, 0, Direction::N);
+        v2.fogged = true;
+        let v3 = make_test_vehicle("v3", VehicleKind::Car, ColorId::Green, 6, 0, Direction::N);
+        level.vehicles = vec![v1, v2, v3];
+        level.clamps = vec![ClampBlockerDefinition {
+            id: "cl1".into(),
+            target_vehicle_ids: vec!["v1".into(), "v2".into()],
+            remaining_departures: 3,
+        }];
+        level.passenger_runs = vec![
+            PassengerRun { color: ColorId::Red, count: 8 },
+            PassengerRun { color: ColorId::Blue, count: 8 },
+            PassengerRun { color: ColorId::Green, count: 8 },
+        ];
+        let s0 = init_level(&level);
+
+        // Air-lifting v1 clears its fog and detaches v1 from cl1 (v2 remains clamped)
+        let s1 = apply_action(&s0, &GameAction::UseAirLift { vehicle_id: "v1".into() });
+        assert!(s1.changed);
+        assert!(s1.events.iter().any(|e| matches!(e, SimulationEvent::FogCleared { vehicle_id } if vehicle_id == "v1")));
+        assert_eq!(s1.state.clamps.len(), 1);
+        assert_eq!(s1.state.clamps[0].target_vehicle_ids, vec!["v2".to_string()]);
+
+        // VIP-lifting v2 clears its fog and releases cl1 since no targets remain
+        let s2 = apply_action(&s1.state, &GameAction::UseVipLift { vehicle_id: "v2".into() });
+        assert!(s2.changed);
+        assert!(s2.events.iter().any(|e| matches!(e, SimulationEvent::FogCleared { vehicle_id } if vehicle_id == "v2")));
+        assert!(s2.state.clamps.is_empty());
+        assert!(s2.events.iter().any(|e| matches!(e, SimulationEvent::ClampReleased { clamp_id } if clamp_id == "cl1")));
+    }
+
+    #[test]
+    fn mystery_spin_vehicle_reveals_when_180_spin_unblocks_it() {
+        let mut level = make_test_level("test-mystery-spin-reveal", 4, 7, 7);
+        level.walls = vec![GridPoint { x: 4, y: 0 }];
+        let mut mspin = make_test_vehicle("ms", VehicleKind::Car, ColorId::Green, 4, 1, Direction::N);
+        mspin.mystery = true;
+        mspin.bidirectional = true;
+        let helper = make_test_vehicle("h1", VehicleKind::Car, ColorId::Red, 0, 1, Direction::N);
+        level.vehicles = vec![mspin, helper];
+        level.passenger_runs = vec![
+            PassengerRun { color: ColorId::Red, count: 8 },
+            PassengerRun { color: ColorId::Green, count: 8 },
+        ];
+        let s0 = init_level(&level);
+        // Starts facing wall -> unrevealed
+        assert!(!s0.vehicles.iter().find(|v| v.id == "ms").unwrap().revealed);
+
+        // Park h1 -> ms rotates 180° to face South (open) -> reveals on the SAME turn!
+        let s1 = apply_action(&s0, &GameAction::DispatchVehicle { vehicle_id: "h1".into() });
+        assert!(s1.changed);
+        let ms = s1.state.vehicles.iter().find(|v| v.id == "ms").unwrap();
+        assert_eq!(ms.direction, Direction::S);
+        assert!(ms.revealed, "Spinning 180° into an open lane must reveal mystery color");
+        assert!(s1.events.iter().any(|e| matches!(e, SimulationEvent::MysteryRevealed { vehicle_id, color: ColorId::Green } if vehicle_id == "ms")));
+    }
+
+    #[test]
+    fn pull_pin_does_not_rotate_spin_vehicles_and_unblocks_spin_car() {
+        let mut level = make_test_level("test-pin-no-spin", 4, 6, 6);
+        let mut sp = make_test_vehicle("sp1", VehicleKind::Car, ColorId::Blue, 2, 2, Direction::N);
+        sp.bidirectional = true;
+        level.vehicles = vec![sp];
+        level.pull_pins = vec![PullPinDefinition {
+            id: "p1".into(),
+            pose: FreeformPose { x_milli: 2500, y_milli: 1500, angle_deg: 0 },
+            length_milli: 3000,
+        }];
+        level.passenger_runs = vec![PassengerRun { color: ColorId::Blue, count: 8 }];
+
+        let s0 = init_level(&level);
+        assert!(get_unblocked_vehicle_ids(&s0).is_empty());
+
+        // Pulling pin does NOT park a vehicle -> sp1 must stay facing North and become unblocked!
+        let s1 = apply_action(&s0, &GameAction::PullPin { pin_id: "p1".into() });
+        assert!(s1.changed);
+        assert!(!s1.events.iter().any(|e| matches!(e, SimulationEvent::VehiclesRotated { .. })));
+        let sp = s1.state.vehicles.iter().find(|v| v.id == "sp1").unwrap();
+        assert_eq!(sp.direction, Direction::N);
+        assert_eq!(get_unblocked_vehicle_ids(&s1.state), vec!["sp1"]);
     }
 }

@@ -1248,9 +1248,7 @@ class AssetLibraryImpl {
         opacity: 1,
         depthWrite: false,
       });
-      const arrowGeo = bidirectional
-        ? this.getBidirectionalArrowGeometry(kind)
-        : this.getRoofArrowGeometry(kind, hasRearRoofBadge);
+      const arrowGeo = this.getRoofArrowGeometry(kind, hasRearRoofBadge);
       const arrowMesh = new THREE.Mesh(arrowGeo, arrowMat);
       arrowMesh.name = 'roofArrow';
       arrowMesh.rotation.x = -Math.PI / 2;
@@ -1427,17 +1425,6 @@ class AssetLibraryImpl {
     if (cached) return cached;
     const spec = VEHICLE_NATIVE_SPECS[kind];
     const geo = new THREE.PlaneGeometry(spec.arrowW, compact ? spec.arrowL * 0.78 : spec.arrowL);
-    this.roofArrowGeos.set(key, geo);
-    return geo;
-  }
-
-  private getBidirectionalArrowGeometry(kind: VehicleKind): THREE.PlaneGeometry {
-    const key = `${kind}:bidir`;
-    const cached = this.roofArrowGeos.get(key);
-    if (cached) return cached;
-    const spec = VEHICLE_NATIVE_SPECS[kind];
-    const size = Math.max(spec.arrowW * 1.18, 0.54);
-    const geo = new THREE.PlaneGeometry(size, size);
     this.roofArrowGeos.set(key, geo);
     return geo;
   }

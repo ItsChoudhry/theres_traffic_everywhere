@@ -93,7 +93,7 @@ All mechanics are implemented in `scripts/gen_shaped_levels.py` and scheduled ac
 
 - **12-Color Standard Palette** (`ALL_COLORS`): Extends the 9-color base with `brown` (Lv 25), `navy` (Lv 45), and `lavender` (Lv 65).
 
-1. **Bidirectional Vehicles** (`bidirectional: true`, `bidirectional_frac`): Dual-exit `↻` vehicles (non-utility/non-ambulance/non-limo/non-opening) prioritized on `staggered_weave`, `radial_swirl`, and top brick walls.
+1. **Spin (`↻`) Vehicles** (`bidirectional: true`, `bidirectional_frac`): Vehicles marked with a directional arrow + `↻` spin badge that smoothly rotate 180° in place every time any vehicle is parked into a bay (non-utility/non-ambulance/non-limo/non-opening), prioritized on `staggered_weave`, `radial_swirl`, and top brick walls.
 2. **Deep Multi-Car Garages** (`garage_depth`): Scales garage queue depth from `3` up to `5–8` (up to `10` supported) on `twin_garage_wall` and `4` on Grandmaster phase 2–3 boards.
 3. **Pull-Pins** (`pullPins`): Golden rods (`lengthMilli: 2800` / `2200`) placed in clear outer/mid gaps with unobstructed `swept_hit` exit rays so pins are always pullable and never create deadlock cycles.
 4. **2-Layer Underground Lift Platforms** (`liftPlatforms`): Compact clusters of 3–4 adjacent early/mid vehicles whose exact vacated slots hold `hiddenVehicles` (`lift{k}_v{j}`, non-opening colors); their passenger runs are inserted strictly after the last top vehicle peels.
@@ -113,7 +113,7 @@ Generated via `scripts/gen_shaped_levels.py` (`21..55`) and `scripts/generate_ca
 | --- | --- |
 | **Lv 25** | 10th color: `brown` |
 | **Lv 32** | `chainGroup` golden convoy pairs |
-| **Lv 35** | `bidirectional` (`↻` dual-exit vehicles) |
+| **Lv 35** | `bidirectional` (`↻` 180° spin-on-park vehicles) |
 | **Lv 45** | 11th color: `navy` |
 | **Lv 55** | `pullPins` (golden pull-rod blockers) |
 | **Lv 65** | 12th color: `lavender` |
