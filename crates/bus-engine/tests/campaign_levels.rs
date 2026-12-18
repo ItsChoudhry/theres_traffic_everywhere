@@ -2,8 +2,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use bus_engine::{
-    apply_action, get_unblocked_vehicle_ids, init_level, solve_level, validate_level, BiomeTheme,
-    ColorId, GameAction, GameStatus, LevelDefinition, VehicleKind,
+    apply_action, generate_daily_level, generate_endless_level, get_unblocked_vehicle_ids,
+    init_level, solve_level, validate_level, BiomeTheme, ColorId, Difficulty, GameAction,
+    GameStatus, LevelDefinition, SimulationEvent, VehicleKind,
 };
 
 #[test]
@@ -317,4 +318,158 @@ fn dual_gate_campaign_levels_release_passengers_at_first_gate_and_drain_at_secon
         assert!(saw_full_drain, "{filename} never observed Gate 2 full drain");
         assert_eq!(state.status, GameStatus::Won, "{filename} replay must win");
     }
+}
+
+#[test]
+fn beginner_levels_1_to_20_are_labeled_easy() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let levels_dir = manifest_dir.join("../../levels");
+
+    for order in 1..=20u16 {
+        let filename = format!("level-{order:02}.json");
+        let raw = fs::read_to_string(levels_dir.join(&filename))
+            .unwrap_or_else(|e| panic!("Failed to read {filename}: {e}"));
+        let level: LevelDefinition = serde_json::from_str(&raw)
+            .unwrap_or_else(|e| panic!("Failed to parse {filename}: {e}"));
+        assert_eq!(
+            level.difficulty,
+            Difficulty::Easy,
+            "{filename} ('{}') in beginner tier 1-20 must be labeled easy, got {:?}",
+            level.title,
+            level.difficulty
+        );
+    }
+}
+
+#[test]
+fn all_garage_levels_and_daily_have_clean_doorways_and_ordered_last_car_events() {
+    use std::collections::HashSet;
+
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let levels_dir = manifest_dir.join("../../levels");
+    let index_raw = fs::read_to_string(levels_dir.join("index.json"))
+        .expect("levels/index.json should exist");
+    let files: Vec<String> = serde_json::from_str(&index_raw)
+        .expect("levels/index.json should be a JSON string array");
+
+    let mut targets: Vec<LevelDefinition> = Vec::new();
+    for filename in &files {
+        let raw = fs::read_to_string(levels_dir.join(filename)).unwrap();
+        let level: LevelDefinition = serde_json::from_str(&raw).unwrap();
+        if !level.garages.is_empty() {
+            targets.push(level);
+        }
+    }
+    let campaign_garage_count = targets.len();
+    assert!(campaign_garage_count > 0, "Expected campaign levels with garages");
+
+    // Also audit 30 daily challenge levels and 20 endless levels
+    let mut daily_garage_count = 0usize;
+    for day in 1..=30u32 {
+        let lvl = generate_daily_level(20261200 + day);
+        let report = validate_level(&lvl);
+        assert!(report.valid, "{} failed validation: {:?}", lvl.id, report.errors);
+        if !lvl.garages.is_empty() {
+            daily_garage_count += 1;
+            targets.push(lvl);
+        }
+    }
+    assert!(daily_garage_count > 0, "Expected at least one daily challenge with garages");
+
+    for order in 101..=120u32 {
+        let lvl = generate_endless_level(order);
+        let report = validate_level(&lvl);
+        assert!(report.valid, "{} failed validation: {:?}", lvl.id, report.errors);
+        if !lvl.garages.is_empty() {
+            targets.push(lvl);
+        }
+    }
+
+    for level in &targets {
+        let report = validate_level(level);
+        assert!(
+            report.valid,
+            "{} failed static/garage-doorway validation: {:?}",
+            level.id, report.errors
+        );
+
+        let solution = solve_level(level, 50_000);
+        assert!(
+            solution.solvable,
+            "{} must be solvable without boosters",
+            level.id
+        );
+
+        let mut state = init_level(level);
+        let mut cleared_garages: HashSet<String> = HashSet::new();
+        let expected_garage_ids: HashSet<String> =
+            level.garages.iter().map(|g| g.id.clone()).collect();
+
+        // Any garage that already emptied during init (shouldn't happen for len >= 2)
+        for g in &level.garages {
+            if !state.garages.iter().any(|sg| sg.id == g.id) {
+                cleared_garages.insert(g.id.clone());
+            }
+        }
+
+        for mv in &solution.moves {
+            let res = apply_action(
+                &state,
+                &GameAction::DispatchVehicle {
+                    vehicle_id: mv.clone(),
+                },
+            );
+            assert!(res.changed, "{} move '{}' did not change state", level.id, mv);
+
+            for (ev_idx, evt) in res.events.iter().enumerate() {
+                if let SimulationEvent::GarageSpawned { garage_id, vehicle } = evt {
+                    assert!(
+                        !cleared_garages.contains(garage_id),
+                        "{}: GarageSpawned('{}') emitted AFTER garage '{}' already cleared!",
+                        level.id,
+                        vehicle.id,
+                        garage_id
+                    );
+                }
+                if let SimulationEvent::GarageCleared { garage_id } = evt {
+                    let spawned_before = res.events[..ev_idx].iter().any(|prev| {
+                        matches!(
+                            prev,
+                            SimulationEvent::GarageSpawned { garage_id: sg, .. } if sg == garage_id
+                        )
+                    });
+                    assert!(
+                        spawned_before,
+                        "{}: GarageCleared('{}') emitted without a preceding GarageSpawned on the same move!",
+                        level.id,
+                        garage_id
+                    );
+                    cleared_garages.insert(garage_id.clone());
+                }
+            }
+
+            state = res.state;
+        }
+
+        assert_eq!(state.status, GameStatus::Won, "{} replay did not win", level.id);
+        assert!(
+            state.garages.is_empty(),
+            "{} finished with leftover garages: {:?}",
+            level.id,
+            state.garages
+        );
+        assert_eq!(
+            cleared_garages, expected_garage_ids,
+            "{} did not cleanly clear every garage",
+            level.id
+        );
+    }
+
+    println!(
+        "Verified {} garage levels ({} campaign, {} daily, {} endless)",
+        targets.len(),
+        campaign_garage_count,
+        daily_garage_count,
+        targets.len() - campaign_garage_count - daily_garage_count
+    );
 }

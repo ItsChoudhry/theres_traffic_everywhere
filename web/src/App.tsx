@@ -456,8 +456,6 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
           }
         } else if (evt.type === 'MYSTERY_REVEALED') {
           showToast('Mystery bus revealed!');
-        } else if (evt.type === 'GARAGE_CLEARED') {
-          showToast('Garage emptied — path unblocked!');
         } else if (evt.type === 'BOULDER_SHATTERED') {
           showToast('Boulder shattered! Boarding bay unlocked!');
         } else if (evt.type === 'VEHICLE_THAWED' && evt.remainingDepartures === 0) {
@@ -971,6 +969,7 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
               onTapVehicle={handleTapVehicle}
               onUnlockBay={handleUnlockBay}
               onBaysVisuallyBusy={() => showToast('Bays busy — wait for a car to clear!')}
+              onGarageCleared={() => showToast('Garage emptied — path unblocked!')}
               onAnimationsIdle={handleAnimationsIdle}
               telemetryRef={sceneTelemetryRef}
               screenPointRef={vehicleScreenPointRef}
@@ -1012,15 +1011,23 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
                   </>
                 ) : (
                   <>
-                    {(currentLevel.difficulty === 'hard' || currentLevel.difficulty === 'expert') && (
+                    {(currentLevel.difficulty === 'easy' ||
+                      currentLevel.difficulty === 'hard' ||
+                      currentLevel.difficulty === 'expert') && (
                       <span
                         className={`hud-diff-tag ${
                           currentLevel.difficulty === 'expert'
                             ? 'hud-diff-tag--super'
-                            : 'hud-diff-tag--hard'
+                            : currentLevel.difficulty === 'hard'
+                              ? 'hud-diff-tag--hard'
+                              : 'hud-diff-tag--easy'
                         }`}
                       >
-                        {currentLevel.difficulty === 'expert' ? 'SUPER HARD' : 'HARD'}
+                        {currentLevel.difficulty === 'expert'
+                          ? 'SUPER HARD'
+                          : currentLevel.difficulty === 'hard'
+                            ? 'HARD'
+                            : 'EASY'}
                       </span>
                     )}
                     <span>LEVEL {currentLevel.order}</span>

@@ -317,7 +317,7 @@ def generate_56_100(only_orders: set[int] | None = None) -> None:
             total_pax = sum(r["count"] for r in cand["passengerRuns"]) + sum(
                 r["count"] for r in cand["gatedPassengerRuns"]
             )
-            if 42 <= total_veh <= 60 and 720 <= total_pax <= 1040 and has_turn1_color_lock(cand):
+            if 36 <= total_veh <= 60 and 720 <= total_pax <= 1450 and has_turn1_color_lock(cand):
                 lvl = cand
                 break
             if lvl is None:

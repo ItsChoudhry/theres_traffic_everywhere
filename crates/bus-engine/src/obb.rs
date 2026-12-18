@@ -182,8 +182,9 @@ pub fn swept_obb_hit_distance(mover: &Obb2D, obstacle: &Obb2D) -> Option<f64> {
 
     let mut t_enter = 0.0_f64;
     let mut t_exit = f64::INFINITY;
-    // Tiny grazing tolerance so parallel neighbors in adjacent lanes never snag each other
-    const EPS_R: f64 = 0.015;
+    // Strict blocking buffer: negative epsilon slightly expands the swept corridor so any
+    // vehicle that visually looks close to clipping a neighbor blocks instead of squeezing past.
+    const EPS_R: f64 = -0.015;
 
     for (ax, ay) in axes {
         let d0 = dx * ax + dy * ay;

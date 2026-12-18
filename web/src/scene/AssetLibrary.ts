@@ -136,44 +136,45 @@ export function getBayScaleSpec(kind: VehicleKind): BayScaleSpec {
 
 export function getLotScaleSpec(kind: VehicleKind, cellSize: number): BayScaleSpec {
   const native = VEHICLE_NATIVE_SPECS[kind];
+  // Visual footprints stay strictly inside Rust Obb2D collision extents (plus swept EPS_R buffer)
+  // so vehicles that even slightly look blocked never clip or squeeze past neighbors.
   if (kind === 'coach') {
-    const targetW = cellSize * 0.96;
-    const targetL = cellSize * 3.84;
+    const targetW = cellSize * 0.82;
+    const targetL = cellSize * 3.56;
     const sx = targetW / native.nativeW;
     const sz = targetL / native.nativeL;
     return { scaleX: sx, scaleY: (sx + sz) * 0.58, scaleZ: sz };
   }
   if (kind === 'limo') {
-    const targetW = cellSize * 0.90;
-    const targetL = cellSize * 3.84;
+    const targetW = cellSize * 0.80;
+    const targetL = cellSize * 3.64;
     const sx = targetW / native.nativeW;
     const sz = targetL / native.nativeL;
     return { scaleX: sx, scaleY: (sx + sz) * 0.52, scaleZ: sz };
   }
   if (kind === 'bus') {
-    const targetW = cellSize * 0.94;
-    const targetL = cellSize * 2.90;
+    const targetW = cellSize * 0.80;
+    const targetL = cellSize * 2.66;
     const sx = targetW / native.nativeW;
     const sz = targetL / native.nativeL;
     return { scaleX: sx, scaleY: (sx + sz) * 0.56, scaleZ: sz };
   }
   if (kind === 'ambulance') {
-    const targetW = cellSize * 0.86;
-    const targetL = cellSize * 1.72;
+    const targetW = cellSize * 0.76;
+    const targetL = cellSize * 1.60;
     const sx = targetW / native.nativeW;
     const sz = targetL / native.nativeL;
     return { scaleX: sx, scaleY: (sx + sz) * 0.54, scaleZ: sz };
   }
   if (kind === 'van') {
-    const targetW = cellSize * 0.86;
-    const targetL = cellSize * 2.42;
+    const targetW = cellSize * 0.78;
+    const targetL = cellSize * 2.16;
     const sx = targetW / native.nativeW;
     const sz = targetL / native.nativeL;
     return { scaleX: sx, scaleY: (sx + sz) * 0.53, scaleZ: sz };
   }
-  const gridLen = kind === 'car' ? 2 : 3;
-  const targetW = cellSize * 0.84;
-  const targetL = kind === 'car' ? cellSize * 1.66 : cellSize * gridLen - cellSize * 0.16;
+  const targetW = cellSize * 0.76;
+  const targetL = cellSize * 1.58;
   const sx = targetW / native.nativeW;
   const sz = targetL / native.nativeL;
   const sy = (sx + sz) * 0.53;
@@ -1585,25 +1586,28 @@ class AssetLibraryImpl {
     const housing = new THREE.Group();
     housing.rotation.y = angleDeg !== undefined ? angleDegToYaw(angleDeg) : directionToYaw(exitDirection);
 
+    // Keep garage visual housing slightly inside Rust's grid/freeform collision box (0.88/0.92)
+    // so passing vehicles never visually clip a garage corner.
+    const garageScale = cellSize * 0.88;
     const template = this.templates.get('garage');
     if (template) {
       const model = template.clone(true);
-      model.scale.setScalar(cellSize);
+      model.scale.setScalar(garageScale);
       housing.add(model);
     }
 
     // Enlarged, deeply shadowed arched tunnel portal on the -Z exit face
     const { bevelGeo, voidGeo } = this.getGaragePortalGeometries();
     const bevelMesh = new THREE.Mesh(bevelGeo, this.garageTunnelBevelMat);
-    bevelMesh.scale.setScalar(cellSize);
+    bevelMesh.scale.setScalar(garageScale);
     housing.add(bevelMesh);
 
     const voidMesh = new THREE.Mesh(voidGeo, this.garageTunnelVoidMat);
-    voidMesh.scale.setScalar(cellSize);
+    voidMesh.scale.setScalar(garageScale);
     housing.add(voidMesh);
 
-    const s = cellSize * 1.02;
-    const h = cellSize * 0.80;
+    const s = garageScale * 1.02;
+    const h = garageScale * 0.80;
     if (!this.garageArrowGeo) {
       this.garageArrowGeo = new THREE.PlaneGeometry(1.02 * 0.54, 1.02 * 0.54);
     }

@@ -76,7 +76,7 @@ def swept_hit(mover, obs):
     dy = obs[1] - mover[1]
     t_enter = 0.0
     t_exit = float("inf")
-    eps_r = 0.015
+    eps_r = -0.017
     for ax, ay in ((mover[2], mover[3]), (mover[4], mover[5]), (obs[2], obs[3]), (obs[4], obs[5])):
         d0 = dx * ax + dy * ay
         v = mover[2] * ax + mover[3] * ay
@@ -1121,7 +1121,7 @@ def generate_shaped_level(cfg):
                 spacing=0.93,
                 target_limos=want_limos,
                 target_coaches=want_coaches,
-                target_vans=want_vans if order_num >= 21 else 0,
+                target_vans=want_vans if order_num >= 11 else 0,
             )
         elif shape_style == "true_heart":
             lw = int(round(w * 1.24))
@@ -1141,24 +1141,24 @@ def generate_shaped_level(cfg):
                 spacing=0.93,
                 target_limos=want_limos,
                 target_coaches=want_coaches,
-                target_vans=want_vans if order_num >= 21 else 0,
+                target_vans=want_vans if order_num >= 11 else 0,
             )
         elif shape_style == "mixed_diagonal":
-            slots = build_mixed_diagonal_slots(w, h, cfg["buses"], sub_rng, target_limos=want_limos, target_coaches=want_coaches, target_vans=want_vans if order_num >= 21 else 0)
+            slots = build_mixed_diagonal_slots(w, h, cfg["buses"], sub_rng, target_limos=want_limos, target_coaches=want_coaches, target_vans=want_vans if order_num >= 11 else 0)
         elif shape_style == "tilted_parquet_30":
-            slots = build_tilted_parquet_slots(w, h, cfg["buses"], sub_rng, target_limos=want_limos, target_coaches=want_coaches, target_vans=want_vans if order_num >= 21 else 0)
+            slots = build_tilted_parquet_slots(w, h, cfg["buses"], sub_rng, target_limos=want_limos, target_coaches=want_coaches, target_vans=want_vans if order_num >= 11 else 0)
         elif shape_style == "windmill_pinwheel":
-            slots = build_windmill_pinwheel_slots(w, h, cfg["buses"], sub_rng, target_limos=want_limos, target_coaches=want_coaches, prefer_bigger=order_num >= 21)
+            slots = build_windmill_pinwheel_slots(w, h, cfg["buses"], sub_rng, target_limos=want_limos, target_coaches=want_coaches, prefer_bigger=order_num >= 11)
         elif shape_style == "twin_columns_cap":
-            slots = build_twin_columns_cap_slots(w, h, cfg["buses"], sub_rng, target_limos=want_limos, target_coaches=want_coaches, prefer_bigger=order_num >= 21)
+            slots = build_twin_columns_cap_slots(w, h, cfg["buses"], sub_rng, target_limos=want_limos, target_coaches=want_coaches, prefer_bigger=order_num >= 11)
         elif shape_style == "hourglass_bowtie":
-            slots = build_hourglass_bowtie_slots(w, h, cfg["buses"], sub_rng, target_limos=want_limos, target_coaches=want_coaches, target_vans=want_vans if order_num >= 21 else 0)
+            slots = build_hourglass_bowtie_slots(w, h, cfg["buses"], sub_rng, target_limos=want_limos, target_coaches=want_coaches, target_vans=want_vans if order_num >= 11 else 0)
         elif shape_style == "star_pinwheel":
             arms = 5 if order_num % 2 == 1 else 6
             rings = 3 if w >= 12 else 2
-            slots = build_star_pinwheel_slots(w, h, arms, rings, sub_rng, target_limos=want_limos, target_coaches=want_coaches, prefer_bigger=order_num >= 21)
+            slots = build_star_pinwheel_slots(w, h, arms, rings, sub_rng, target_limos=want_limos, target_coaches=want_coaches, prefer_bigger=order_num >= 11)
         else:
-            slots = build_hex_chevron_slots(w, h, cfg["buses"], sub_rng, target_limos=want_limos, target_coaches=want_coaches, prefer_bigger=order_num >= 21)
+            slots = build_hex_chevron_slots(w, h, cfg["buses"], sub_rng, target_limos=want_limos, target_coaches=want_coaches, prefer_bigger=order_num >= 11)
 
         if len(slots) < 16:
             continue
@@ -1177,35 +1177,42 @@ def generate_shaped_level(cfg):
 
     vehicles = best_vehicles
 
-    # 1. Convert buses (on Lv 3-20) or promote non-overlapping cars into 16-seat Shuttle Vans
+    # 1. Convert buses (on Lv 3-10) or promote non-overlapping cars into larger Vans/Buses/Coaches
     if want_vans > 0:
         converted = sum(1 for v in vehicles if v["kind"] == "van")
-        if order_num < 21:
+        if order_num < 11:
             bus_indices = [i for i, v in enumerate(vehicles) if v["kind"] == "bus"]
             rng.shuffle(bus_indices)
             max_from_bus = max(0, len(bus_indices) - 3)
             for v_idx in bus_indices[: min(max(0, want_vans - converted), max_from_bus)]:
                 vehicles[v_idx]["kind"] = "van"
                 converted += 1
-        if converted < want_vans:
+        if converted < want_vans or order_num >= 11:
             veh_obbs = [make_obb(v["cx"], v["cy"], v["angle"], v["kind"]) for v in vehicles]
             cand_cars = [i for i, v in enumerate(vehicles) if v["kind"] == "car"]
             rng.shuffle(cand_cars)
+            max_car_share = 0.28 if order_num >= 11 else 1.0
             for i in cand_cars:
-                if converted >= want_vans:
+                car_count = sum(1 for v in vehicles if v["kind"] == "car")
+                if converted >= want_vans and (car_count / max(1, len(vehicles))) <= max_car_share:
                     break
                 v = vehicles[i]
-                cand = make_obb(v["cx"], v["cy"], v["angle"], "van")
-                if not obb_in_bounds(cand, w, h, pad=0.18):
-                    continue
-                if any(obb_overlap(cand, veh_obbs[j], margin=-0.02) for j in range(len(vehicles)) if j != i):
-                    continue
-                v["kind"] = "van"
-                if peel_order(vehicles) is None:
-                    v["kind"] = "car"
-                else:
-                    veh_obbs[i] = cand
-                    converted += 1
+                # Try upgrading car -> bus first on Lv 11+ (for bigger capacity), then car -> van
+                upgrade_order = ("bus", "van") if (order_num >= 11 and rng.random() < 0.45) else ("van",)
+                for new_kind in upgrade_order:
+                    cand = make_obb(v["cx"], v["cy"], v["angle"], new_kind)
+                    if not obb_in_bounds(cand, w, h, pad=0.18):
+                        continue
+                    if any(obb_overlap(cand, veh_obbs[j], margin=-0.02) for j in range(len(vehicles)) if j != i):
+                        continue
+                    v["kind"] = new_kind
+                    if peel_order(vehicles) is None:
+                        v["kind"] = "car"
+                    else:
+                        veh_obbs[i] = cand
+                        if new_kind == "van":
+                            converted += 1
+                        break
 
     # 2. Place 1-3 Disappearing Angled Garages (holding 3 queued vehicles each!)
     # Prefers interior positions that ACTUALLY block trapped vehicles behind them until emptied & vanished!
@@ -1236,6 +1243,9 @@ def generate_shaped_level(cfg):
             sx, sy = freeform_garage_spawn_center(gx, gy, v["angle"], "car")
             s_obb = make_obb(sx, sy, v["angle"], "car")
             if not obb_in_bounds(s_obb, w, h, pad=0.45):
+                continue
+            # Ensure NO other vehicle grazes or crowds the garage's spawn corridor (only aligned trigger v_idx!)
+            if any(obb_overlap(s_obb, o, margin=-0.08) for o_i, o in enumerate(veh_obbs) if o_i != v_idx):
                 continue
             # Count how many vehicles are physically blocked by this garage until it vanishes!
             blocks_count = sum(1 for o_i, vo in enumerate(veh_obbs) if o_i != v_idx and swept_hit(vo, g_obb) is not None)
@@ -1844,19 +1854,19 @@ def generate_shaped_level(cfg):
 EARLY_SHAPED_3_20 = {
     3:  ("Diagonal Weave",      "mixed_diagonal",    "capsule", "easy",   9,  9,  5, 3, 1, 4, 0, 0, [],        128, 24),
     4:  ("Parquet Crossing",    "tilted_parquet_30", "heart",   "easy",   9,  9,  6, 4, 1, 4, 0, 0, [],        128, 26),
-    5:  ("Heartbeat Slant",     "true_heart",        "arch",    "medium", 10, 10, 6, 4, 1, 4, 0, 3, [],        128, 28),
-    7:  ("Windmill Junction",   "windmill_pinwheel", "kidney",  "medium", 10, 10, 6, 5, 1, 4, 0, 3, [],        128, 30),
-    8:  ("Criss-Cross Plaza",   "diamond_45",        "capsule", "hard",   10, 10, 6, 5, 1, 4, 0, 3, [],        128, 30),
-    10: ("Starlight Express",   "star_pinwheel",     "arch",    "hard",   11, 11, 7, 5, 2, 5, 0, 4, [],        132, 32),
-    11: ("Shuttle Columns",     "twin_columns_cap",  "oval",    "hard",   11, 11, 7, 6, 2, 5, 1, 5, [],        104, 36),
-    12: ("Hourglass Bypass",    "hourglass_bowtie",  "kidney",  "hard",   11, 11, 7, 6, 2, 5, 0, 5, [],        132, 34),
-    13: ("Hexagon Boulevard",   "hex_chevron",       "capsule", "hard",   11, 11, 7, 6, 2, 5, 1, 5, [],        132, 36),
-    14: ("Tilted Valentine",    "tilted_parquet_30", "heart",   "hard",   11, 11, 7, 6, 2, 5, 0, 6, [],        132, 38),
-    16: ("Metro Skew",          "mixed_diagonal",    "oval",    "hard",   11, 11, 7, 6, 2, 5, 1, 6, [],        104, 38),
-    17: ("Crimson Heart",       "true_heart",        "kidney",  "expert", 12, 12, 8, 7, 2, 5, 0, 6, [],        132, 40),
-    18: ("Quarry Windmill",     "windmill_pinwheel", "capsule", "expert", 12, 12, 8, 7, 2, 5, 0, 6, [(2, 6)],  132, 40),
-    19: ("City Starburst",      "star_pinwheel",     "heart",   "expert", 12, 12, 8, 7, 2, 5, 0, 7, [],        132, 40),
-    20: ("Hourglass Master",    "hourglass_bowtie",  "arch",    "expert", 12, 12, 8, 7, 2, 6, 0, 7, [(2, 6)],  132, 40),
+    5:  ("Heartbeat Slant",     "true_heart",        "arch",    "easy",  10, 10,  6, 4, 1, 4, 0, 3, [],        128, 28),
+    7:  ("Windmill Junction",   "windmill_pinwheel", "kidney",  "easy",  10, 10,  6, 5, 1, 4, 0, 3, [],        128, 30),
+    8:  ("Criss-Cross Plaza",   "diamond_45",        "capsule", "easy",  10, 10,  6, 5, 1, 4, 0, 3, [],        128, 30),
+    10: ("Starlight Express",   "star_pinwheel",     "arch",    "easy",  11, 11,  7, 5, 2, 5, 0, 4, [],        132, 32),
+    11: ("Shuttle Columns",     "twin_columns_cap",  "oval",    "easy",  11, 11,  7, 9, 2, 10, 1, 5, [],       104, 34),
+    12: ("Hourglass Bypass",    "hourglass_bowtie",  "kidney",  "easy",  11, 11,  7, 9, 2, 10, 0, 5, [],       132, 32),
+    13: ("Hexagon Boulevard",   "hex_chevron",       "capsule", "easy",  11, 11,  7, 9, 2, 10, 1, 5, [],       132, 34),
+    14: ("Tilted Valentine",    "tilted_parquet_30", "heart",   "easy",  11, 11,  7, 10, 2, 12, 0, 6, [],      132, 34),
+    16: ("Metro Skew",          "mixed_diagonal",    "oval",    "easy",  11, 11,  7, 10, 2, 12, 1, 6, [],      104, 34),
+    17: ("Crimson Heart",       "true_heart",        "kidney",  "easy",  12, 12,  8, 12, 3, 12, 0, 6, [],      132, 36),
+    18: ("Quarry Windmill",     "windmill_pinwheel", "capsule", "easy",  12, 12,  8, 11, 3, 12, 0, 6, [(2, 6)], 132, 34),
+    19: ("City Starburst",      "star_pinwheel",     "heart",   "easy",  12, 12,  8, 11, 3, 12, 0, 7, [],      132, 34),
+    20: ("Hourglass Master",    "hourglass_bowtie",  "arch",    "easy",  12, 12,  8, 12, 3, 12, 0, 7, [(2, 6)], 132, 36),
 }
 
 TITLES_21_55 = [

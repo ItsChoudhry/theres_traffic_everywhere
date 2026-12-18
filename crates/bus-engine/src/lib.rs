@@ -576,7 +576,7 @@ mod tests {
                     color: ColorId::Red,
                     x: 1,
                     y: 1,
-                    direction: Direction::N,
+                    direction: Direction::E,
                     pose: None,
                     mystery: false,
                     chain_group: None,
@@ -1795,5 +1795,85 @@ mod tests {
         }
         assert!(seen_regions.len() >= 4, "expected daily challenges to span regions");
         assert!(seen_shapes.len() >= 4, "expected daily challenges to span track shapes");
+    }
+
+    #[test]
+    fn validator_rejects_perpendicular_garage_blocker() {
+        let level = LevelDefinition {
+            schema_version: 1,
+            id: "test-blocked-garage-ortho".to_string(),
+            order: 1,
+            title: "Blocked Garage".to_string(),
+            difficulty: Difficulty::Easy,
+            grid: GridSize { width: 7, height: 6 },
+            bay_count: 3,
+            max_extra_bays: 4,
+            track_shape: TrackShape::Oval,
+            biome_theme: BiomeTheme::City,
+            region_theme: None,
+            loop_capacity: 16,
+            blocked_bays: vec![],
+            feeder_gates: vec![],
+            gated_passenger_runs: vec![],
+            walls: vec![],
+            vehicles: vec![VehicleDefinition {
+                id: "sideways".to_string(),
+                kind: VehicleKind::Car,
+                color: ColorId::Red,
+                x: 3,
+                y: 2,
+                direction: Direction::S,
+                pose: None,
+                mystery: false,
+                chain_group: None,
+                ambulance_countdown: None,
+                frozen_departures: 0,
+            }],
+            garages: vec![GarageDefinition {
+                id: "g1".to_string(),
+                x: 2,
+                y: 2,
+                exit_direction: Direction::E,
+                pose: None,
+                queue: vec![GarageVehicleSpec {
+                    id: "g1_a".to_string(),
+                    kind: VehicleKind::Car,
+                    color: ColorId::Blue,
+                    mystery: false,
+                }],
+            }],
+            passenger_runs: vec![
+                PassengerRun { color: ColorId::Red, count: 8 },
+                PassengerRun { color: ColorId::Blue, count: 8 },
+            ],
+            boosters: BoosterBudget::default(),
+            par_moves: None,
+        };
+        let report = validate_level(&level);
+        assert!(!report.valid, "Expected perpendicular garage blocker to be rejected");
+        assert!(
+            report.errors.iter().any(|e| e.contains("non-aligned")),
+            "Expected non-aligned error, got {:?}",
+            report.errors
+        );
+    }
+
+    #[test]
+    fn strict_swept_obb_blocks_near_miss_grazing() {
+        use crate::obb::{swept_obb_hit_distance, Obb2D};
+        // Two parallel cars separated by 0.805 (0.005 gap past nominal hw=0.40+0.40=0.80) MUST block
+        let mover = Obb2D::from_pose(1.0, 2.0, 0, VehicleKind::Car);
+        let grazer = Obb2D::from_pose(4.0, 2.805, 0, VehicleKind::Car);
+        assert!(
+            swept_obb_hit_distance(&mover, &grazer).is_some(),
+            "Near-miss grazing vehicle (0.005 past nominal OBB) must block"
+        );
+        // Two parallel coaches in adjacent 1.0-cell grid lanes (0.43+0.43=0.86, +0.015=0.875 < 1.0) MUST clear
+        let coach_a = Obb2D::from_pose(2.0, 2.0, 0, VehicleKind::Coach);
+        let coach_b = Obb2D::from_pose(6.0, 3.0, 0, VehicleKind::Coach);
+        assert!(
+            swept_obb_hit_distance(&coach_a, &coach_b).is_none(),
+            "Adjacent-lane coaches (1.0 cell apart) must clear without snagging"
+        );
     }
 }

@@ -185,6 +185,8 @@ export interface SceneDebugSnapshot {
     garageId: string;
     started: boolean;
     progress: number;
+    meshVisible: boolean;
+    scaleRatio: number;
   }>;
   activeGarageRetires: Array<{
     garageId: string;
@@ -202,6 +204,7 @@ export interface SceneCallbacks {
   onTapVehicle: (vehicleId: string) => void;
   onUnlockBay?: () => void;
   onBaysVisuallyBusy?: () => void;
+  onGarageCleared?: (garageId: string) => void;
   onAnimationsIdle?: () => void;
 }
 
@@ -610,12 +613,19 @@ export class BusSceneController {
       drivingVehicleMeshes,
       staticBayVehicleIds: Array.from(this.staticBayMeshes.keys()),
       stagingBayVehicleIds: Array.from(this.stagingBays.keys()),
-      activeGarageEmerges: this.activeGarageEmerges.map((em) => ({
-        vehicleId: em.vehicleId,
-        garageId: em.garageId,
-        started: em.started,
-        progress: em.started ? Number(Math.min(1, em.elapsed / em.duration).toFixed(3)) : 0,
-      })),
+      activeGarageEmerges: this.activeGarageEmerges.map((em) => {
+        const mesh = this.lotVehicleMeshes.get(em.vehicleId);
+        const scaleRatio =
+          mesh && em.baseScale.x > 0 ? Number((mesh.scale.x / em.baseScale.x).toFixed(3)) : 0;
+        return {
+          vehicleId: em.vehicleId,
+          garageId: em.garageId,
+          started: em.started,
+          progress: em.started ? Number(Math.min(1, em.elapsed / em.duration).toFixed(3)) : 0,
+          meshVisible: Boolean(mesh?.visible),
+          scaleRatio,
+        };
+      }),
       activeGarageRetires: this.activeGarageRetires.map((ret) => ({
         garageId: ret.garageId,
         waitingForEmerge: this.activeGarageEmerges.some((em) => em.garageId === ret.garageId),
@@ -1040,6 +1050,9 @@ export class BusSceneController {
     }
 
     for (const id of poppedIds) {
+      // Never stack a squash-pop on a vehicle currently emerging from a garage: its mesh starts
+      // shrunk to 0.32 * baseScale and activePops (step 5) would clobber activeGarageEmerges (step 4b)!
+      if (garageSpawnByVehicle.has(id)) continue;
       const mesh = this.lotVehicleMeshes.get(id);
       if (mesh) {
         this.activePops.push({
@@ -2457,6 +2470,7 @@ export class BusSceneController {
         ret.poofed = true;
         this.vfx.spawnConfettiBurst(this.tmpPos.set(ret.pos.x, 0.35, ret.pos.z), 'cyan');
         soundEngine.playGarageVanish();
+        this.callbacks.onGarageCleared?.(ret.garageId);
       }
       const t = Math.min(1, (ret.elapsed - ret.holdDuration) / ret.shrinkDuration);
       const scale = Math.max(0.001, 1 - t * t);
@@ -2735,7 +2749,7 @@ export class BusSceneController {
       baseScale: retiringMesh.scale.clone(),
       pos: p.clone(),
       elapsed: 0,
-      holdDuration: 0.06,
+      holdDuration: 0.24,
       shrinkDuration: 0.2,
       poofed: false,
     });
@@ -2756,7 +2770,7 @@ export class BusSceneController {
         this.animGroup.remove(ret.mesh);
         this.activeGarageRetires.splice(i, 1);
       } else if (nextState.status !== 'playing') {
-        ret.holdDuration = 0;
+        ret.holdDuration = Math.min(ret.holdDuration, 0.14);
       }
     }
 

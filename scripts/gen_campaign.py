@@ -1,5 +1,6 @@
 import json
 import random
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -15,26 +16,26 @@ SPECS = {
 ALL_COLORS = ["red", "blue", "cyan", "yellow", "green", "purple", "orange", "pink"]
 
 LEVEL_CONFIGS = [
-    dict(order=1, id="level-01", title="Morning Commute", difficulty="intro", shape="oval", lot="compact", w=6, h=6, loop_cap=52, colors=4, coaches=0, buses=1, vans=2, garages=0, g_depth=2, mysteries=0, chains=0, seed=101),
+    dict(order=1, id="level-01", title="Morning Commute", difficulty="easy", shape="oval", lot="compact", w=6, h=6, loop_cap=52, colors=4, coaches=0, buses=1, vans=2, garages=0, g_depth=2, mysteries=0, chains=0, seed=101),
     dict(order=2, id="level-02", title="Jumbo Commute", difficulty="easy", shape="oval", lot="compact", w=8, h=7, loop_cap=60, colors=5, coaches=1, buses=2, vans=3, garages=0, g_depth=2, mysteries=0, chains=0, seed=202),
     dict(order=3, id="level-03", title="Stadium Express", difficulty="easy", shape="capsule", lot="courtyard", w=9, h=8, loop_cap=64, colors=5, coaches=1, buses=3, vans=3, garages=0, g_depth=2, mysteries=0, chains=0, seed=303),
-    dict(order=4, id="level-04", title="Heartbeat Terminal", difficulty="medium", shape="heart", lot="cross_wings", w=9, h=8, loop_cap=64, colors=6, coaches=1, buses=3, vans=3, garages=0, g_depth=2, mysteries=0, chains=0, seed=404),
-    dict(order=5, id="level-05", title="Cathedral Arch", difficulty="medium", shape="arch", lot="split_avenue", w=9, h=9, loop_cap=64, colors=6, coaches=1, buses=3, vans=3, garages=0, g_depth=2, mysteries=0, chains=0, seed=505),
-    dict(order=6, id="level-06", title="Underground Depot", difficulty="medium", shape="oval", lot="compact", w=10, h=9, loop_cap=64, colors=7, coaches=2, buses=4, vans=4, garages=2, g_depth=3, mysteries=4, chains=0, seed=606),
-    dict(order=7, id="level-07", title="Wave Bypass", difficulty="hard", shape="kidney", lot="courtyard", w=10, h=9, loop_cap=64, colors=7, coaches=2, buses=4, vans=4, garages=0, g_depth=3, mysteries=4, chains=0, seed=707),
-    dict(order=8, id="level-08", title="Convoy Chains", difficulty="hard", shape="capsule", lot="cross_wings", w=10, h=9, loop_cap=64, colors=6, coaches=2, buses=4, vans=4, garages=0, g_depth=3, mysteries=3, chains=2, seed=808),
-    dict(order=9, id="level-09", title="Twin Depots", difficulty="hard", shape="heart", lot="compact", w=11, h=10, loop_cap=64, colors=8, coaches=2, buses=5, vans=5, garages=2, g_depth=3, mysteries=5, chains=0, seed=919),
-    dict(order=10, id="level-10", title="Peak Traffic Fever", difficulty="expert", shape="arch", lot="cross_wings", w=11, h=10, loop_cap=64, colors=8, coaches=2, buses=5, vans=5, garages=1, g_depth=3, mysteries=5, chains=1, seed=1010),
-    dict(order=11, id="level-11", title="Shuttle Express", difficulty="medium", shape="oval", lot="courtyard", w=11, h=10, loop_cap=60, colors=7, coaches=2, buses=5, vans=5, garages=1, g_depth=3, mysteries=5, chains=0, seed=1111),
-    dict(order=12, id="level-12", title="Harbor Loop", difficulty="hard", shape="kidney", lot="diamond_heart", w=11, h=10, loop_cap=60, colors=8, coaches=2, buses=5, vans=5, garages=2, g_depth=3, mysteries=5, chains=0, seed=1212),
-    dict(order=13, id="level-13", title="Grand Boulevard", difficulty="hard", shape="capsule", lot="split_avenue", w=11, h=10, loop_cap=60, colors=8, coaches=2, buses=5, vans=5, garages=1, g_depth=3, mysteries=5, chains=1, seed=1313),
-    dict(order=14, id="level-14", title="Valentine Rush", difficulty="hard", shape="heart", lot="diamond_heart", w=11, h=10, loop_cap=60, colors=8, coaches=2, buses=5, vans=5, garages=1, g_depth=3, mysteries=5, chains=0, seed=1414),
-    dict(order=15, id="level-15", title="Boulder Plaza", difficulty="hard", shape="arch", lot="compact", w=11, h=10, loop_cap=56, colors=8, coaches=2, buses=5, vans=5, garages=2, g_depth=3, mysteries=6, chains=0, boulder=(2, 4), seed=1515),
-    dict(order=16, id="level-16", title="Metro Hub", difficulty="hard", shape="oval", lot="cross_wings", w=11, h=10, loop_cap=60, colors=8, coaches=2, buses=5, vans=5, garages=2, g_depth=3, mysteries=6, chains=1, seed=1616),
-    dict(order=17, id="level-17", title="S-Curve Rush", difficulty="expert", shape="kidney", lot="split_avenue", w=11, h=10, loop_cap=60, colors=8, coaches=3, buses=5, vans=5, garages=2, g_depth=3, mysteries=6, chains=1, seed=1717),
-    dict(order=18, id="level-18", title="Quarry Bypass", difficulty="expert", shape="capsule", lot="courtyard", w=11, h=10, loop_cap=60, colors=8, coaches=2, buses=5, vans=5, garages=2, g_depth=3, mysteries=6, chains=1, boulder=(2, 4), seed=1818),
-    dict(order=19, id="level-19", title="Heart of the City", difficulty="expert", shape="heart", lot="diamond_heart", w=11, h=10, loop_cap=60, colors=8, coaches=3, buses=5, vans=5, garages=2, g_depth=3, mysteries=6, chains=1, seed=1919),
-    dict(order=20, id="level-20", title="City Traffic Master", difficulty="expert", shape="arch", lot="cross_wings", w=11, h=10, loop_cap=60, colors=8, coaches=3, buses=5, vans=5, garages=2, g_depth=3, mysteries=6, chains=1, boulder=(2, 4), seed=2020),
+    dict(order=4, id="level-04", title="Heartbeat Terminal", difficulty="easy", shape="heart", lot="cross_wings", w=9, h=8, loop_cap=64, colors=6, coaches=1, buses=3, vans=3, garages=0, g_depth=2, mysteries=0, chains=0, seed=404),
+    dict(order=5, id="level-05", title="Cathedral Arch", difficulty="easy", shape="arch", lot="split_avenue", w=9, h=9, loop_cap=64, colors=6, coaches=1, buses=3, vans=3, garages=0, g_depth=2, mysteries=0, chains=0, seed=505),
+    dict(order=6, id="level-06", title="Underground Depot", difficulty="easy", shape="bowtie", lot="compact", w=10, h=9, loop_cap=104, colors=7, coaches=2, buses=4, vans=4, garages=2, g_depth=3, mysteries=4, chains=0, seed=606),
+    dict(order=7, id="level-07", title="Wave Bypass", difficulty="easy", shape="kidney", lot="courtyard", w=10, h=9, loop_cap=64, colors=7, coaches=2, buses=4, vans=4, garages=0, g_depth=3, mysteries=4, chains=0, seed=707),
+    dict(order=8, id="level-08", title="Convoy Chains", difficulty="easy", shape="capsule", lot="cross_wings", w=10, h=9, loop_cap=64, colors=6, coaches=2, buses=4, vans=4, garages=0, g_depth=3, mysteries=3, chains=2, seed=808),
+    dict(order=9, id="level-09", title="Twin Depots", difficulty="easy", shape="oval", lot="compact", w=11, h=10, loop_cap=132, colors=8, coaches=2, buses=5, vans=5, garages=2, g_depth=3, mysteries=5, chains=0, seed=919),
+    dict(order=10, id="level-10", title="Peak Traffic Fever", difficulty="easy", shape="arch", lot="cross_wings", w=11, h=10, loop_cap=64, colors=8, coaches=2, buses=5, vans=5, garages=1, g_depth=3, mysteries=5, chains=1, seed=1010),
+    dict(order=11, id="level-11", title="Shuttle Express", difficulty="easy", shape="oval", lot="courtyard", w=11, h=10, loop_cap=60, colors=7, coaches=2, buses=8, vans=8, garages=1, g_depth=3, mysteries=5, chains=0, seed=1111),
+    dict(order=12, id="level-12", title="Harbor Loop", difficulty="easy", shape="kidney", lot="diamond_heart", w=11, h=10, loop_cap=60, colors=8, coaches=2, buses=8, vans=8, garages=2, g_depth=3, mysteries=5, chains=0, seed=1212),
+    dict(order=13, id="level-13", title="Grand Boulevard", difficulty="easy", shape="capsule", lot="split_avenue", w=11, h=10, loop_cap=60, colors=8, coaches=2, buses=8, vans=8, garages=1, g_depth=3, mysteries=5, chains=1, seed=1313),
+    dict(order=14, id="level-14", title="Valentine Rush", difficulty="easy", shape="heart", lot="diamond_heart", w=11, h=10, loop_cap=60, colors=8, coaches=2, buses=8, vans=8, garages=1, g_depth=3, mysteries=5, chains=0, seed=1414),
+    dict(order=15, id="level-15", title="Boulder Plaza", difficulty="easy", shape="diamond", lot="compact", w=11, h=10, loop_cap=132, colors=8, coaches=3, buses=8, vans=8, garages=2, g_depth=3, mysteries=6, chains=0, boulder=(2, 4), seed=1515),
+    dict(order=16, id="level-16", title="Metro Hub", difficulty="easy", shape="oval", lot="cross_wings", w=11, h=10, loop_cap=60, colors=8, coaches=3, buses=8, vans=8, garages=2, g_depth=3, mysteries=6, chains=1, seed=1616),
+    dict(order=17, id="level-17", title="S-Curve Rush", difficulty="easy", shape="kidney", lot="split_avenue", w=11, h=10, loop_cap=60, colors=8, coaches=3, buses=8, vans=8, garages=2, g_depth=3, mysteries=6, chains=1, seed=1717),
+    dict(order=18, id="level-18", title="Quarry Bypass", difficulty="easy", shape="capsule", lot="courtyard", w=11, h=10, loop_cap=60, colors=8, coaches=3, buses=8, vans=8, garages=2, g_depth=3, mysteries=6, chains=1, boulder=(2, 4), seed=1818),
+    dict(order=19, id="level-19", title="Heart of the City", difficulty="easy", shape="heart", lot="diamond_heart", w=11, h=10, loop_cap=60, colors=8, coaches=3, buses=8, vans=8, garages=2, g_depth=3, mysteries=6, chains=1, seed=1919),
+    dict(order=20, id="level-20", title="City Traffic Master", difficulty="easy", shape="arch", lot="cross_wings", w=11, h=10, loop_cap=60, colors=8, coaches=3, buses=8, vans=8, garages=2, g_depth=3, mysteries=6, chains=1, boulder=(2, 4), seed=2020),
 ]
 
 
@@ -237,13 +238,14 @@ def build_level(cfg):
     vehicles = []
     vid = 1
 
-    def try_place(kind, forced_cells=None, avoid_garage_lanes=False, must_point_through=None):
+    def try_place(kind, forced_cells=None, avoid_garage_lanes=False, must_point_through=None, forced_dir=None):
         nonlocal vid
         length = SPECS[kind][0]
+        dirs = (forced_dir,) if forced_dir is not None else ("N", "S", "E", "W")
         candidates = []
         for y in range(h):
             for x in range(w):
-                for d in ("N", "S", "E", "W"):
+                for d in dirs:
                     cs = cells_of(x, y, length, d)
                     if any(cx < 0 or cy < 0 or cx >= w or cy >= h or (cx, cy) in occupied for cx, cy in cs):
                         continue
@@ -290,11 +292,13 @@ def build_level(cfg):
                 return True
         return False
 
-    # 1. Place one cleanly-exiting car directly in front of each interior garage so emptying it triggers mid-level!
+    # 1. Place one cleanly-exiting, nose-out car directly in front of each interior garage
+    #    (strictly aligned with exitDirection so no car ever sits sideways across a garage door!).
     for g in garages:
         dx = 1 if g["exitDirection"] == "E" else -1
         spawn_cell = (g["x"] + dx, g["y"])
-        try_place("car", forced_cells={spawn_cell})
+        placed = try_place("car", forced_cells={spawn_cell}, forced_dir=g["exitDirection"])
+        assert placed, f"{cfg['id']} failed to place aligned front car for garage {g['id']}"
 
     # 2. Deliberately place 1-2 vehicles blocked BY each interior garage (pointing straight through its cell!),
     # so emptying & disappearing the garage actively unlocks trapped puzzle vehicles!
@@ -546,8 +550,21 @@ def build_level(cfg):
     return level
 
 
+only_orders = None
+if "--only" in sys.argv:
+    idx_arg = sys.argv.index("--only")
+    if idx_arg + 1 < len(sys.argv):
+        only_orders = {int(x.strip()) for x in sys.argv[idx_arg + 1].split(",") if x.strip()}
+
 for cfg in LEVEL_CONFIGS:
-    lvl = build_level(cfg)
+    if only_orders is not None and cfg["order"] not in only_orders:
+        continue
     fname = f"{cfg['id']}.json"
     out_path = LEVELS_DIR / fname
+    prev = json.loads(out_path.read_text()) if out_path.exists() else {}
+    lvl = build_level(cfg)
+    if "regionTheme" in prev:
+        lvl["regionTheme"] = prev["regionTheme"]
+    if "trackShape" in prev:
+        lvl["trackShape"] = prev["trackShape"]
     out_path.write_text(json.dumps(lvl, indent=2) + "\n")

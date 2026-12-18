@@ -70,7 +70,13 @@ async function testGarageSequence(page, levelId, captureFrames) {
       }
     }
 
+    const prevMoveCount = await page.evaluate(() => window.__trafficEverywhere.moveCount);
     await page.evaluate((id) => window.__trafficEverywhere.dispatchVehicle(id), vid);
+    await page.waitForFunction(
+      (prev) => (window.__trafficEverywhere?.moveCount ?? prev) > prev,
+      prevMoveCount,
+      { timeout: 5000 },
+    ).catch(() => {});
 
     const afterGarages = await page.evaluate(() =>
       window.__trafficEverywhere.state.garages.map((g) => ({ id: g.id, queueLen: g.queue.length })),
@@ -90,6 +96,7 @@ async function testGarageSequence(page, levelId, captureFrames) {
       let sawLastCarRollingOutWhileGarageStanding = false;
       let garagePoofedPrematurely = false;
       let garageShrankPrematurely = false;
+      let toastFiredPrematurely = false;
       let sawGaragePoofAfterEmerge = false;
       let capturedMidEmerge = false;
 
@@ -97,9 +104,11 @@ async function testGarageSequence(page, levelId, captureFrames) {
       while (Date.now() - startMs < 5000) {
         const snap = await page.evaluate((gId) => {
           const t = window.__trafficEverywhere.getSceneTelemetry();
+          const toastText = document.body.innerText.includes('Garage emptied');
           return {
             emerge: t.activeGarageEmerges.find((e) => e.garageId === gId) ?? null,
             retire: t.activeGarageRetires.find((r) => r.garageId === gId) ?? null,
+            toastVisible: toastText,
           };
         }, targetGarageId);
 
@@ -111,13 +120,14 @@ async function testGarageSequence(page, levelId, captureFrames) {
           }
           if (snap.emerge.started && !snap.retire.poofed && snap.retire.scale === 1) {
             sawLastCarRollingOutWhileGarageStanding = true;
-            if (captureFrames && !capturedMidEmerge && snap.emerge.progress >= 0.2) {
+            if (captureFrames && !capturedMidEmerge && snap.emerge.progress >= 0.25) {
               capturedMidEmerge = true;
               await page.screenshot({ path: path.join(OUT_DIR, `${levelId}_2_last_emerging.png`) });
             }
           }
           if (snap.retire.poofed) garagePoofedPrematurely = true;
           if (snap.retire.scale < 0.999) garageShrankPrematurely = true;
+          if (snap.toastVisible && !snap.retire.poofed) toastFiredPrematurely = true;
         } else if (!snap.emerge && snap.retire && snap.retire.poofed) {
           sawGaragePoofAfterEmerge = true;
         }
@@ -158,6 +168,7 @@ async function testGarageSequence(page, levelId, captureFrames) {
         sawLastCarRollingOutWhileGarageStanding,
         garagePoofedPrematurely,
         garageShrankPrematurely,
+        toastFiredPrematurely,
         sawGaragePoofAfterEmerge,
         canDispatchLast,
         finalSnap,
@@ -191,25 +202,40 @@ try {
 
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
-    deviceScaleFactor: 2,
+    deviceScaleFactor: 1,
     isMobile: true,
     hasTouch: true,
   });
   const page = await context.newPage();
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.route('**/api/**', (route) => {
+    const method = route.request().method();
+    if (method === 'GET') {
+      return route.fulfill({ status: 401, contentType: 'application/json', body: '{}' });
+    }
+    return route.fulfill({ status: 204, body: '' });
+  });
+  page.on('console', (m) => {
+    if (m.type() === 'error' && !(m.location()?.url ?? '').includes('/api/')) {
+      errors.push(m.text());
+    }
+  });
   page.on('pageerror', (e) => errors.push(String(e)));
 
-  await page.goto(`http://127.0.0.1:${PORT}/?play=level-06&debug=1`, { waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => Boolean(window.__trafficEverywhere?.getSceneTelemetry()?.assetsReady), { timeout: 20000 });
+  await page.goto(`http://127.0.0.1:${PORT}/?play=level-09&debug=1`, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => Boolean(window.__trafficEverywhere?.getSceneTelemetry()?.assetsReady), { timeout: 25000 });
 
-  // Test orthogonal garage (Level 6) AND angled garage (Level 30)
-  const orthoRes = await testGarageSequence(page, 'level-06', true);
-  const angledRes = await testGarageSequence(page, 'level-30', false);
+  // Test orthogonal garages (Level 6, 9, 15) AND angled/freeform garages (Level 11, 30, 59)
+  const lv09Res = await testGarageSequence(page, 'level-09', true);
+  const lv06Res = await testGarageSequence(page, 'level-06', false);
+  const lv11Res = await testGarageSequence(page, 'level-11', false);
+  const lv30Res = await testGarageSequence(page, 'level-30', false);
+  const lv59Res = await testGarageSequence(page, 'level-59', false);
+  const allRes = [lv09Res, lv06Res, lv11Res, lv30Res, lv59Res];
 
-  // Build 3-panel visual sequence contact sheet for Level 6 if all 3 frames captured
-  const f1 = path.join(OUT_DIR, 'level-06_1_before_last.png');
-  const f2 = path.join(OUT_DIR, 'level-06_2_last_emerging.png');
-  const f3 = path.join(OUT_DIR, 'level-06_3_after_vanish.png');
+  // Build 3-panel visual sequence contact sheet for Level 9 if all 3 frames captured
+  const f1 = path.join(OUT_DIR, 'level-09_1_before_last.png');
+  const f2 = path.join(OUT_DIR, 'level-09_2_last_emerging.png');
+  const f3 = path.join(OUT_DIR, 'level-09_3_after_vanish.png');
   let sheetPath = null;
   if (fs.existsSync(f1) && fs.existsSync(f2) && fs.existsSync(f3)) {
     sheetPath = path.join(OUT_DIR, 'garage_last_car_sequence.png');
@@ -220,13 +246,14 @@ try {
     r.sawGarageStandingDuringEmerge &&
     !r.garagePoofedPrematurely &&
     !r.garageShrankPrematurely &&
+    !r.toastFiredPrematurely &&
     !r.finalSnap.garageStillInState &&
     r.finalSnap.remainingEmerges === 0 &&
     r.finalSnap.remainingRetires === 0 &&
     r.finalSnap.stillSolvable;
 
-  const ok = errors.length === 0 && checkRes(orthoRes) && checkRes(angledRes);
-  console.log(JSON.stringify({ ok, errors, sheetPath, orthoRes, angledRes }, null, 2));
+  const ok = errors.length === 0 && allRes.every(checkRes);
+  console.log(JSON.stringify({ ok, errors, sheetPath, results: allRes }, null, 2));
   if (!ok) process.exit(1);
 } finally {
   if (browser) await browser.close();

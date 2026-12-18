@@ -227,9 +227,9 @@ fn build_candidate(
         let q_len = rng.gen_range(2, 4); // 2 or 3 queued
         let mut queue = Vec::with_capacity(q_len);
         for _ in 0..q_len {
-            let kind = match rng.gen_range(0, 3) {
+            let kind = match rng.gen_range(0, 5) {
                 0 => VehicleKind::Car,
-                1 => VehicleKind::Van,
+                1..=2 => VehicleKind::Van,
                 _ => VehicleKind::Bus,
             };
             let color = active_colors[rng.gen_range(0, active_colors.len())];
@@ -305,9 +305,9 @@ fn build_candidate(
             VehicleKind::Limo
         } else {
             match rng.gen_range(0, 10) {
-                0..=3 => VehicleKind::Car,
-                4..=6 => VehicleKind::Van,
-                7..=8 => VehicleKind::Bus,
+                0..=1 => VehicleKind::Car,
+                2..=4 => VehicleKind::Van,
+                5..=7 => VehicleKind::Bus,
                 _ => VehicleKind::Coach,
             }
         };

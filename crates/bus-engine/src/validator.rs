@@ -262,6 +262,114 @@ pub fn validate_level(level: &LevelDefinition) -> ValidationReport {
         }
     }
 
+    // Validate that no garage doorway/spawn slot is blocked by a perpendicular, head-on,
+    // or grazing angled vehicle (only a single aligned vehicle facing the same exit direction
+    // may initially occupy a garage's spawn corridor).
+    for garage in &level.garages {
+        let mut spawn_blockers: HashSet<String> = HashSet::new();
+        for spec in &garage.queue {
+            let len = spec.kind.length();
+            if is_freeform {
+                if let Some(g_pose_raw) = garage.pose {
+                    let g_pose = normalize_pose(g_pose_raw);
+                    let spawn_pose = freeform_garage_spawn_pose(g_pose, spec.kind);
+                    let spawn_obb = Obb2D::from_pose(
+                        spawn_pose.x_milli as f64 / 1000.0,
+                        spawn_pose.y_milli as f64 / 1000.0,
+                        spawn_pose.angle_deg,
+                        spec.kind,
+                    );
+                    for v in &level.vehicles {
+                        let temp = VehicleState {
+                            id: v.id.clone(),
+                            kind: v.kind,
+                            color: v.color,
+                            length: v.kind.length(),
+                            capacity: v.kind.capacity(),
+                            x: v.x,
+                            y: v.y,
+                            direction: v.direction,
+                            pose: v.pose.map(normalize_pose),
+                            mystery: v.mystery,
+                            revealed: !v.mystery,
+                            chain_group: v.chain_group.clone(),
+                            ambulance_countdown: v.ambulance_countdown,
+                            frozen_departures: v.frozen_departures,
+                        };
+                        let v_obb = Obb2D::from_vehicle(&temp);
+                        if obb_overlap(&spawn_obb, &v_obb, -0.06) {
+                            let v_ang = temp.pose.map(|p| p.angle_deg).unwrap_or_else(|| {
+                                crate::obb::direction_to_angle_deg(temp.direction)
+                            });
+                            let diff = ((v_ang - g_pose.angle_deg + 540) % 360) - 180;
+                            if diff.abs() > 2 {
+                                errors.push(format!(
+                                    "Garage '{}' (angle {}°) spawn for '{}' is blocked by non-aligned vehicle '{}' (angle {}°)",
+                                    garage.id, g_pose.angle_deg, spec.id, v.id, v_ang
+                                ));
+                            }
+                            spawn_blockers.insert(v.id.clone());
+                        }
+                    }
+                }
+            } else if let Some(anchor) =
+                garage_spawn_anchor(garage.x, garage.y, garage.exit_direction, len, level.grid)
+            {
+                let temp = VehicleState {
+                    id: spec.id.clone(),
+                    kind: spec.kind,
+                    color: spec.color,
+                    length: len,
+                    capacity: spec.kind.capacity(),
+                    x: anchor.x,
+                    y: anchor.y,
+                    direction: garage.exit_direction,
+                    pose: None,
+                    mystery: spec.mystery,
+                    revealed: true,
+                    chain_group: None,
+                    ambulance_countdown: None,
+                    frozen_departures: 0,
+                };
+                for cell in temp.cells() {
+                    for v in &level.vehicles {
+                        let v_state = VehicleState {
+                            id: v.id.clone(),
+                            kind: v.kind,
+                            color: v.color,
+                            length: v.kind.length(),
+                            capacity: v.kind.capacity(),
+                            x: v.x,
+                            y: v.y,
+                            direction: v.direction,
+                            pose: None,
+                            mystery: v.mystery,
+                            revealed: !v.mystery,
+                            chain_group: v.chain_group.clone(),
+                            ambulance_countdown: v.ambulance_countdown,
+                            frozen_departures: v.frozen_departures,
+                        };
+                        if v_state.cells().contains(&cell) {
+                            if v.direction != garage.exit_direction {
+                                errors.push(format!(
+                                    "Garage '{}' (dir {:?}) spawn cell ({}, {}) for '{}' is blocked by non-aligned vehicle '{}' (dir {:?})",
+                                    garage.id, garage.exit_direction, cell.x, cell.y, spec.id, v.id, v.direction
+                                ));
+                            }
+                            spawn_blockers.insert(v.id.clone());
+                        }
+                    }
+                }
+            }
+        }
+        if spawn_blockers.len() > 1 {
+            errors.push(format!(
+                "Garage '{}' spawn corridor is crowded by multiple vehicles: {:?}",
+                garage.id, spawn_blockers
+            ));
+        }
+    }
+
     // Chain group sanity
     for (group, count) in &chain_counts {
         if *count < 2 {
