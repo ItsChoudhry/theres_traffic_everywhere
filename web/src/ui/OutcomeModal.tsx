@@ -11,11 +11,26 @@ interface OutcomeModalProps {
   hasNextLevel: boolean;
   canUndo: boolean;
   canUnlockBay: boolean;
+  elapsedSeconds?: number | null;
   onNextLevel: () => void;
   onRestart: () => void;
   onUndo: () => void;
   onUnlockBay: () => void;
   onBackToMenu?: () => void;
+}
+
+export function formatDuration(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  if (mins > 0) {
+    return `${mins}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${secs}s`;
 }
 
 export function computeBayGrade(
@@ -48,6 +63,7 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
   hasNextLevel,
   canUndo,
   canUnlockBay,
+  elapsedSeconds,
   onNextLevel,
   onRestart,
   onUndo,
@@ -75,11 +91,17 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
               : `${level.title} · ${gradeInfo.stars}`}
           </p>
 
-          <div className="modal-stats">
+          <div className={`modal-stats${elapsedSeconds != null ? ' modal-stats--four' : ''}`}>
             <div className="stat-box">
               <span className="stat-val">{state.moveCount}</span>
               <span className="stat-key">Moves</span>
             </div>
+            {elapsedSeconds != null && (
+              <div className="stat-box">
+                <span className="stat-val">{formatDuration(elapsedSeconds)}</span>
+                <span className="stat-key">Time</span>
+              </div>
+            )}
             <div className="stat-box">
               <span className="stat-val">{totalBaysUsed}/7</span>
               <span className="stat-key">Bays Used</span>

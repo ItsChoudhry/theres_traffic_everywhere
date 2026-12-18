@@ -563,7 +563,10 @@ fn build_candidate(
         vehicles,
         garages,
         passenger_runs,
-        boosters: BoosterBudget::default(),
+        boosters: BoosterBudget {
+            extra_bay: max_extra_bays as u8,
+            ..BoosterBudget::default()
+        },
         par_moves: None,
     };
 
@@ -807,7 +810,10 @@ fn curated_fallback_level(level_order: u32, entropy_seed: Option<u64>) -> LevelD
         vehicles,
         garages,
         passenger_runs,
-        boosters: BoosterBudget::default(),
+        boosters: BoosterBudget {
+            extra_bay: max_extra_bays as u8,
+            ..BoosterBudget::default()
+        },
         par_moves: None,
     }
 }

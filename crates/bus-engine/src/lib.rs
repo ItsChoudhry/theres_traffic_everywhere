@@ -1708,6 +1708,15 @@ mod tests {
                 "order {order} total_vehicles={total_vehicles} outside 36..=54"
             );
 
+            assert_eq!(
+                lvl.boosters.extra_bay as usize, lvl.max_extra_bays,
+                "endless {order} must grant extra_bay == max_extra_bays"
+            );
+            let s0 = init_level(&lvl);
+            let unlock = apply_action(&s0, &GameAction::UseExtraBay);
+            assert!(unlock.changed, "endless {order} must allow unlocking an extra bay");
+            assert_eq!(unlock.state.bays.len(), lvl.bay_count + 1);
+
             let report = validate_level(&lvl);
             assert!(
                 report.valid,
@@ -1783,6 +1792,10 @@ mod tests {
             let lvl = generate_daily_level(ymd);
             assert_eq!(lvl.id, format!("daily-2026-12-{day:02}"));
             assert_eq!(lvl.order, 0);
+            assert_eq!(
+                lvl.boosters.extra_bay as usize, lvl.max_extra_bays,
+                "daily {ymd} must grant extra_bay == max_extra_bays"
+            );
             assert!(validate_level(&lvl).valid, "daily {ymd} failed validation");
             assert!(
                 solve_level(&lvl, 25_000).solvable,

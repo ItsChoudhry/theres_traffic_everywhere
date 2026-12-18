@@ -7,6 +7,7 @@ import type {
   SimulationEvent,
 } from './engine/types';
 import { DeadlockProbeClient } from './engine/deadlockProbeClient';
+import { LevelTimer } from './engine/levelTimer';
 import { loadWasmEngine } from './engine/wasmEngine';
 import {
   CAMPAIGN_LEVELS,
@@ -61,6 +62,30 @@ const LEVEL_ONBOARDING_HINTS: Record<number, string> = {
   38: 'Boom gates lift once enough riders board!',
 };
 
+/**
+ * Repairs legacy saved Endless/Daily sessions created when BoosterBudget::default()
+ * set extraBay to 0 despite maxExtraBays > 0, so players can unlock '+' bays immediately.
+ */
+function normalizeExtraBayBudget(state: GameState): GameState {
+  if (
+    parseEndlessOrder(state.levelId) === null &&
+    parseDailyDateKey(state.levelId) === null
+  ) {
+    return state;
+  }
+  const remainingSlots = Math.max(0, state.maxExtraBays - state.extraBaysUnlocked);
+  if (state.boostersRemaining.extraBay >= remainingSlots) {
+    return state;
+  }
+  return {
+    ...state,
+    boostersRemaining: {
+      ...state.boostersRemaining,
+      extraBay: remainingSlots,
+    },
+  };
+}
+
 export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
   const [screen, setScreen] = useState<ScreenView>('menu');
   const [engine, setEngine] = useState<PuzzleEngine | null>(null);
@@ -81,6 +106,7 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
   const [confirmRestartOpen, setConfirmRestartOpen] = useState(false);
   const [unsolvableLocked, setUnsolvableLocked] = useState(false);
   const [outcomeReady, setOutcomeReady] = useState(false);
+  const [completionSeconds, setCompletionSeconds] = useState<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [hintVehicleId, setHintVehicleId] = useState<string | null>(null);
   const [hintLoading, setHintLoading] = useState(false);
@@ -95,6 +121,7 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
 
   const toastTimerRef = useRef<number | null>(null);
   const outcomeFallbackRef = useRef<number | null>(null);
+  const levelTimerRef = useRef<LevelTimer>(new LevelTimer());
   const deadlockProbeClientRef = useRef<DeadlockProbeClient | null>(null);
   const startRequestIdRef = useRef(0);
   const shuffleNonceRef = useRef(1);
@@ -112,6 +139,20 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
       setToast((prev) => (prev === message ? null : prev));
     }, 1700);
   }, []);
+
+  // Pause the completion timer whenever the tab is hidden or the player returns to the menu.
+  useEffect(() => {
+    const syncTimer = () => {
+      const shouldRun =
+        screen === 'playing' &&
+        !document.hidden &&
+        gameState?.status === 'playing';
+      levelTimerRef.current.sync(shouldRun);
+    };
+    syncTimer();
+    document.addEventListener('visibilitychange', syncTimer);
+    return () => document.removeEventListener('visibilitychange', syncTimer);
+  }, [screen, gameState?.status]);
 
   // Subscribe to write-through sync status & load current session cookie if present
   useEffect(() => {
@@ -234,8 +275,8 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
             targetLevel.bayCount + targetLevel.maxExtraBays &&
           savedProgress.activeSession.state.totalPassengers === expectedTotalPassengers
         ) {
-          setGameState(savedProgress.activeSession.state);
-          setHistory(savedProgress.activeSession.past);
+          setGameState(normalizeExtraBayBudget(savedProgress.activeSession.state));
+          setHistory(savedProgress.activeSession.past.map(normalizeExtraBayBudget));
         } else {
           setGameState(loadedEngine.initLevel(targetLevel));
           setHistory([]);
@@ -301,6 +342,8 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
       setEventTick((n) => n + 1);
       setUnsolvableLocked(false);
       setOutcomeReady(false);
+      setCompletionSeconds(null);
+      levelTimerRef.current.reset();
       setConfirmRestartOpen(false);
       setHintVehicleId(null);
       setHintLoading(false);
@@ -387,13 +430,15 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
       }
       registerDailyLevel(dailyLvl);
       setCurrentLevel(dailyLvl);
-      setGameState(savedDailySnap.state);
-      setHistory(savedDailySnap.past);
+      setGameState(normalizeExtraBayBudget(savedDailySnap.state));
+      setHistory(savedDailySnap.past.map(normalizeExtraBayBudget));
       setLastEvents([]);
       setSyncKind('level');
       setEventTick((n) => n + 1);
       setUnsolvableLocked(false);
       setOutcomeReady(false);
+      setCompletionSeconds(null);
+      levelTimerRef.current.reset();
       setHintVehicleId(null);
       setHintLoading(false);
       setScreen('playing');
@@ -475,6 +520,14 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
         return;
       }
 
+      if (result.state.status === 'playing') {
+        levelTimerRef.current.start();
+      } else if (result.state.status === 'won') {
+        setCompletionSeconds(levelTimerRef.current.finishSeconds());
+      } else if (result.state.status === 'lost') {
+        levelTimerRef.current.pause();
+      }
+
       const nextHistory = [...history, gameState];
       setGameState(result.state);
       setHistory(nextHistory);
@@ -485,36 +538,18 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
       }
       deadlockProbeClientRef.current?.cancelPending();
 
-      // Off-thread Web Worker deadlock check ONLY when bays are critical (<= 1 empty bay or endgame <= 6 cars):
-      // prevents main-thread WASM freezes on dense 4/5-bay boards (e.g. Level 53) & Unlock Bay popups.
+      // Do not prematurely interrupt players with a "No Moves Left!" popup while open bays still
+      // exist (e.g. after 1 move on 2-open-bay boulder stages like Level 42). The Rust engine
+      // detects real terminal states (bays_full, grid_deadlock, ambulance_expired), and players
+      // can tap Hint anytime to check solvability or Undo / Shuffle / unlock a '+' bay freely.
       setUnsolvableLocked(false);
-      const probeClient = deadlockProbeClientRef.current;
-      if (result.state.status === 'playing' && probeClient) {
-        const emptyBays = result.state.bays.filter((b) => b.kind === 'empty').length;
-        if (emptyBays <= 1 || result.state.vehicles.length <= 6) {
-          const stateToProbe = result.state;
-          const MAX_PROBE = 256;
-          const fallbackDelayMs = action.type === 'USE_EXTRA_BAY' ? 950 : 4000;
-          void probeClient.probe(stateToProbe, MAX_PROBE, engine).then((probe) => {
-            if (!probe || !probe.isDeadlocked) return;
-            setUnsolvableLocked(true);
-            if (outcomeFallbackRef.current === null) {
-              outcomeFallbackRef.current = window.setTimeout(() => {
-                setOutcomeReady((prev) => {
-                  if (!prev) {
-                    soundEngine.playLose('grid_deadlock');
-                  }
-                  return true;
-                });
-                outcomeFallbackRef.current = null;
-              }, fallbackDelayMs);
-            }
-          });
-        }
-      }
 
-      // Safety fallback in case a move ends the level with no driving/boarding animation queued
+      // Show outcome promptly when an ambulance expires instead of waiting ~5s for boarding to finish;
+      // keep the generous safety fallback for wins and normal bays-full losses so animations settle.
       if (result.state.status !== 'playing') {
+        const isAmbulanceExpired =
+          result.state.status === 'lost' && result.state.lossReason === 'ambulance_expired';
+        const fallbackMs = isAmbulanceExpired ? 450 : 15000;
         outcomeFallbackRef.current = window.setTimeout(() => {
           setOutcomeReady((prev) => {
             if (!prev) {
@@ -527,7 +562,7 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
             return true;
           });
           outcomeFallbackRef.current = null;
-        }, 15000);
+        }, fallbackMs);
       }
 
       const dailyDateKey = parseDailyDateKey(currentLevel.id);
@@ -621,6 +656,7 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
     setEventTick((n) => n + 1);
     setUnsolvableLocked(false);
     setOutcomeReady(false);
+    levelTimerRef.current.resume();
     setHintVehicleId(null);
     setHintLoading(false);
     if (outcomeFallbackRef.current !== null) {
@@ -1142,6 +1178,7 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
                 hasNextLevel={nextLevelId !== null}
                 canUndo={history.length > 0}
                 canUnlockBay={canUnlockBay}
+                elapsedSeconds={completionSeconds}
                 onNextLevel={() => {
                   if (nextLevelId) void startLevel(nextLevelId);
                 }}
