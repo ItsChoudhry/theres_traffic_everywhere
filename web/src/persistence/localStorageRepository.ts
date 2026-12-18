@@ -131,6 +131,10 @@ export class LocalStorageRepository implements ProgressRepository {
             status,
             moves: typeof rec.moves === 'number' ? rec.moves : null,
             grade: normalizeBayGrade(rec.grade),
+            elapsedSeconds:
+              typeof rec.elapsedSeconds === 'number' && Number.isFinite(rec.elapsedSeconds)
+                ? Math.max(0, Math.floor(rec.elapsedSeconds))
+                : null,
             startedAt:
               typeof rec.startedAt === 'string' ? rec.startedAt : new Date().toISOString(),
             completedAt: typeof rec.completedAt === 'string' ? rec.completedAt : undefined,
@@ -212,6 +216,10 @@ export class LocalStorageRepository implements ProgressRepository {
       status: record.status,
       moves: record.moves,
       grade: normalizeBayGrade(record.grade),
+      elapsedSeconds:
+        typeof record.elapsedSeconds === 'number' && Number.isFinite(record.elapsedSeconds)
+          ? Math.max(0, Math.floor(record.elapsedSeconds))
+          : (existing?.elapsedSeconds ?? null),
       startedAt: existing?.startedAt ?? record.startedAt ?? nowIso,
       completedAt: isFinal ? (record.completedAt ?? nowIso) : undefined,
     };

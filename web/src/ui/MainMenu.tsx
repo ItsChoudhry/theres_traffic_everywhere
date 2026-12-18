@@ -15,8 +15,11 @@ interface MainMenuProps {
   records: Record<string, LevelRecord>;
   todayDateKey: string;
   todayDailyRecord?: DailyChallengeRecord;
+  dailyFinishersCount?: number | null;
   onPlay: () => void;
   onPlayDaily: () => void;
+  onOpenDailyLeaderboard: () => void;
+  onShareDailyCard?: () => void;
   onOpenLevels: () => void;
   onOpenSettings: () => void;
 }
@@ -28,8 +31,11 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   records,
   todayDateKey,
   todayDailyRecord,
+  dailyFinishersCount,
   onPlay,
   onPlayDaily,
+  onOpenDailyLeaderboard,
+  onShareDailyCard,
   onOpenLevels,
   onOpenSettings,
 }) => {
@@ -255,28 +261,48 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             <span className="menu-cta-sub">{ctaSubtitle}</span>
           </button>
 
-          <button
-            type="button"
-            className={`menu-daily-card ${dailyFinalized ? 'menu-daily-card--done' : ''}`}
-            disabled={dailyFinalized}
-            onClick={onPlayDaily}
-          >
-            <span className="menu-daily-left">
-              <span className="menu-daily-title">Daily Challenge · {dailyDateLabel}</span>
-              <span className="menu-daily-sub">{dailySubtitle}</span>
-            </span>
-            <span
-              className={`menu-daily-pill ${
-                todayDailyRecord?.status === 'won'
-                  ? 'menu-daily-pill--won'
-                  : todayDailyRecord?.status === 'lost'
-                    ? 'menu-daily-pill--lost'
-                    : ''
-              }`}
+          <div className="menu-daily-group">
+            <button
+              type="button"
+              className={`menu-daily-card ${dailyFinalized ? 'menu-daily-card--done' : ''}`}
+              disabled={dailyFinalized}
+              onClick={onPlayDaily}
             >
-              {dailyBadgeText}
-            </span>
-          </button>
+              <span className="menu-daily-left">
+                <span className="menu-daily-title">Daily Challenge · {dailyDateLabel}</span>
+                <span className="menu-daily-sub">{dailySubtitle}</span>
+              </span>
+              <span
+                className={`menu-daily-pill ${
+                  todayDailyRecord?.status === 'won'
+                    ? 'menu-daily-pill--won'
+                    : todayDailyRecord?.status === 'lost'
+                      ? 'menu-daily-pill--lost'
+                      : ''
+                }`}
+              >
+                {dailyBadgeText}
+              </span>
+            </button>
+            <div className="menu-daily-actions">
+              <button
+                type="button"
+                className="menu-daily-subbtn"
+                onClick={onOpenDailyLeaderboard}
+              >
+                Daily Board{dailyFinishersCount != null ? ` (${dailyFinishersCount})` : ''}
+              </button>
+              {todayDailyRecord?.status === 'won' && onShareDailyCard && (
+                <button
+                  type="button"
+                  className="menu-daily-subbtn menu-daily-subbtn--share"
+                  onClick={onShareDailyCard}
+                >
+                  Share Card
+                </button>
+              )}
+            </div>
+          </div>
 
           <div className="menu-secondary-row">
             <button

@@ -44,8 +44,26 @@ export interface DailyChallengeRecord {
   status: 'in_progress' | 'won' | 'lost';
   moves: number | null;
   grade?: BayGrade;
+  elapsedSeconds?: number | null;
   startedAt: string;
   completedAt?: string;
+}
+
+export interface DailyLeaderboardEntry {
+  rank: number;
+  displayName: string;
+  grade: BayGrade | null;
+  elapsedSeconds: number | null;
+  moves: number | null;
+  completedAt: string;
+  isSelf: boolean;
+}
+
+export interface DailyLeaderboardResponse {
+  dateKey: string;
+  entries: DailyLeaderboardEntry[];
+  myRank: number | null;
+  totalFinishers: number;
 }
 
 export interface PlayerProgress {
@@ -102,6 +120,7 @@ export interface ProgressRepository {
   changePin?: (currentPin: string, newPin: string) => Promise<void>;
   syncNow?: () => Promise<PlayerProgress>;
   signOut?: () => Promise<void>;
+  fetchDailyLeaderboard?: (dateKey: string) => Promise<DailyLeaderboardResponse | null>;
 }
 
 export function createDefaultProgress(initialLevelId = 'level-01'): PlayerProgress {

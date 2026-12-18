@@ -312,6 +312,271 @@ body,
   background: #b91c1c;
 }
 
+.menu-daily-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.menu-daily-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.menu-daily-subbtn {
+  flex: 1;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.9);
+  color: #1e293b;
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 90ms ease;
+}
+
+.menu-daily-subbtn:active {
+  transform: translateY(1px);
+}
+
+.menu-daily-subbtn--share {
+  background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%);
+  border-color: #f59e0b;
+  color: #78350f;
+}
+
+.modal-btn--share {
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  color: #ffffff;
+  box-shadow: 0 4px 0 #047857;
+}
+
+.modal-btn--share:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 #047857;
+}
+
+.daily-lb-modal {
+  text-align: left;
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.daily-lb-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.daily-lb-title {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.daily-lb-subtitle {
+  margin: 3px 0 0;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #64748b;
+}
+
+.daily-lb-close {
+  border: none;
+  background: #e2e8f0;
+  color: #334155;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  font-size: 0.9rem;
+  font-weight: 900;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.daily-lb-inline {
+  margin: 12px 0 6px;
+  padding: 10px;
+  border-radius: 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  text-align: left;
+}
+
+.daily-lb-inline-title {
+  font-size: 0.76rem;
+  font-weight: 900;
+  color: #334155;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 8px;
+}
+
+.daily-lb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+
+.daily-lb-list--compact {
+  max-height: 180px;
+}
+
+.daily-lb-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+}
+
+.daily-lb-row--first {
+  background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
+  border-color: #fcd34d;
+}
+
+.daily-lb-row--self {
+  border-color: #6366f1;
+  box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.25);
+}
+
+.daily-lb-rank {
+  min-width: 34px;
+  font-size: 0.78rem;
+  font-weight: 900;
+  color: #64748b;
+  text-align: center;
+}
+
+.daily-lb-rank--r1 {
+  color: #b45309;
+}
+
+.daily-lb-rank--r2 {
+  color: #475569;
+}
+
+.daily-lb-rank--r3 {
+  color: #9a3412;
+}
+
+.daily-lb-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.daily-lb-name-text {
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.daily-lb-you {
+  font-size: 0.65rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: #e0e7ff;
+  color: #3730a3;
+}
+
+.daily-lb-clock {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #64748b;
+}
+
+.daily-lb-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.daily-lb-grade {
+  font-size: 0.72rem;
+  font-weight: 900;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+}
+
+.daily-lb-grade--aplus {
+  background: #fef08a;
+  color: #854d0e;
+}
+
+.daily-lb-grade--a {
+  background: #d1fae5;
+  color: #065f46;
+}
+
+.daily-lb-grade--b {
+  background: #e0f2fe;
+  color: #075985;
+}
+
+.daily-lb-time {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+  min-width: 42px;
+  text-align: right;
+}
+
+.daily-lb-empty {
+  padding: 18px 12px;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.daily-lb-empty--compact {
+  padding: 10px 8px;
+  font-size: 0.76rem;
+}
+
+.daily-lb-signin-btn {
+  border: none;
+  border-radius: 999px;
+  padding: 6px 16px;
+  background: #4f46e5;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.daily-lb-actions {
+  margin-top: 2px;
+}
+
 .menu-secondary-row {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

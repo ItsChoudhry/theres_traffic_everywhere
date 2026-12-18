@@ -1,17 +1,23 @@
-import React from 'react';
+import React, { useState } from 'react';
 import type { GameState, LevelDefinition } from '../engine/types';
-import type { BayGrade } from '../persistence/types';
+import type { BayGrade, DailyLeaderboardResponse } from '../persistence/types';
+import { DailyLeaderboardList } from './DailyLeaderboardPanel';
 
 interface OutcomeModalProps {
   level: LevelDefinition;
   state: GameState;
   isDaily?: boolean;
   dailyDateLabel?: string;
+  dailyLeaderboard?: DailyLeaderboardResponse | null;
+  dailyLeaderboardLoading?: boolean;
+  authenticated?: boolean;
   unsolvableLocked: boolean;
   hasNextLevel: boolean;
   canUndo: boolean;
   canUnlockBay: boolean;
   elapsedSeconds?: number | null;
+  onShareCard?: () => Promise<void> | void;
+  onOpenSignIn?: () => void;
   onNextLevel: () => void;
   onRestart: () => void;
   onUndo: () => void;
@@ -59,23 +65,39 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
   state,
   isDaily = false,
   dailyDateLabel,
+  dailyLeaderboard = null,
+  dailyLeaderboardLoading = false,
+  authenticated = false,
   unsolvableLocked,
   hasNextLevel,
   canUndo,
   canUnlockBay,
   elapsedSeconds,
+  onShareCard,
+  onOpenSignIn,
   onNextLevel,
   onRestart,
   onUndo,
   onUnlockBay,
   onBackToMenu,
 }) => {
+  const [sharing, setSharing] = useState(false);
+
   if (state.status === 'playing' && !unsolvableLocked) return null;
 
   if (state.status === 'won') {
     const baseBays = Math.max(1, level.bayCount);
     const gradeInfo = computeBayGrade(baseBays, state.extraBaysUnlocked);
     const totalBaysUsed = state.bays.length;
+    const handleShareClick = async () => {
+      if (!onShareCard || sharing) return;
+      setSharing(true);
+      try {
+        await onShareCard();
+      } finally {
+        setSharing(false);
+      }
+    };
     return (
       <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Level Cleared">
         <div className="modal-card modal-card--win">
@@ -112,7 +134,49 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
             </div>
           </div>
 
+          {isDaily && (
+            <div className="daily-lb-inline">
+              <div className="daily-lb-inline-title">
+                Today&apos;s Finishers
+                {dailyLeaderboard?.myRank ? ` · You placed #${dailyLeaderboard.myRank}` : ''}
+              </div>
+              <DailyLeaderboardList
+                board={dailyLeaderboard}
+                loading={dailyLeaderboardLoading}
+                authenticated={authenticated}
+                compact
+                onOpenSignIn={onOpenSignIn}
+              />
+            </div>
+          )}
+
           <div className="modal-actions">
+            {onShareCard && (
+              <button
+                type="button"
+                className="modal-btn modal-btn--share"
+                disabled={sharing}
+                onClick={() => void handleShareClick()}
+              >
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                  style={{ verticalAlign: '-0.18em', marginRight: '7px' }}
+                >
+                  <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
+                  <polyline points="16 6 12 2 8 6" />
+                  <line x1="12" y1="2" x2="12" y2="15" />
+                </svg>
+                {sharing ? 'Preparing Card…' : 'Share Victory Card'}
+              </button>
+            )}
             {isDaily ? (
               <button
                 type="button"

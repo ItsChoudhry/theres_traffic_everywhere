@@ -46,11 +46,11 @@ Measured with our zero-booster Rust solver (`solve_level(..., 50_000)`) and 80 g
 | **Lv 1–5** (Onboarding) | 55–85% | 6–7 | Gentle intro, 2-color opening lock from Lv 3, light mysteries |
 | **Lv 6–10** (Early) | 30–60% | 8 | Delayed opening blockers, first garages & boulders |
 | **Lv 11–20** (Beginner Finale) | 15–30% | 8–9 | Boulders, garages, deeper blocker delays, optional 1st chain pair |
-| **Lv 21–35** (Mid) | 10–25% | 8–9 | Limos (Lv 23), ambulances (Lv 26), angled garages (Lv 30), ice (Lv 33), multi-zone vaults |
-| **Lv 36–55** (Hard) | 5–15% | 9 | Boom gates (Lv 38), clustered `?` vaults, chained convoys, 20% coaches from Lv 50 |
-| **Lv 56–100** (World Tour Round 2–3) | 0–8% | 9–12 | Multi-zone stitching, `brown`/`navy`/`lavender` debuts, bidirectional `↻` (Lv 80), deep twin-garage wall (Lv 100) |
-| **Lv 101–239** (World Tour Expansion) | 0–6% | 12 | 4-level rhythm (`4, 4, 4, 5` bays), 20 silhouettes, debuts pull-pins, lifts, fog, bulldozers, wide tunnels, fire trucks, clamps |
-| **Lv 240–300 & Endless** (Grandmaster) | 0–5% | 12 | Full mechanic mix across all 20 silhouettes; Lv 300 (*Grandmaster Zenith*) 5-bay finale |
+| **Lv 21–35** (Mid) | 10–25% | 8–10 | Limos (Lv 23), `brown` (Lv 25), ambulances (Lv 26), angled garages (Lv 30), `chainGroup` (Lv 32), ice (Lv 33), bidirectional `↻` (Lv 35) |
+| **Lv 36–55** (Hard) | 5–15% | 10–11 | Boom gates (Lv 38), `navy` (Lv 45), clustered `?` vaults, 20% coaches from Lv 50, `pullPins` debut (Lv 55) |
+| **Lv 56–100** (World Tour Round 2–3) | 0–8% | 11–12 | `lavender` (Lv 65), `liftPlatforms` (Lv 70), `fogged` (Lv 80), `bulldozer` (Lv 90), 4×5 mega-tunnel + deep garage finale (Lv 100) |
+| **Lv 101–120** (World Tour Expansion) | 0–6% | 12 | 4-level rhythm (`4, 4, 4, 5` bays), `fireTruck` (Lv 110), `clamps` (Lv 120) — all mechanics introduced by Lv 120 |
+| **Lv 121–300 & Endless 301+** (Grandmaster) | 0–5% | 12 | Full mechanic mix across 28 base silhouettes + D4 transforms & 14 void cutouts (`298/300` unique layouts); Lv 300 (*Grandmaster Zenith*) 5-bay finale |
 
 **Hard invariants (enforced by `campaign_levels.rs`):**
 - 100% of levels must pass `validate_level` and `solve_level(..., 50_000)` **without boosters**.
@@ -62,7 +62,7 @@ Measured with our zero-booster Rust solver (`solve_level(..., 50_000)`) and 80 g
 
 ## Reusable Generator Modules (`scripts/gen_shaped_levels.py`)
 
-**20 reusable lot silhouettes** (9 original + 3 previous multi-zone + 8 *Bus Traffic Fever*-inspired):
+**28 base lot silhouettes** (9 original + 3 previous multi-zone + 8 *Bus Traffic Fever*-inspired + 8 parametric outer contours) combined with **8 exact D4 symmetry transforms** and **14 symmetric void-cutout masks** (`298/300` unique geometric layouts across the campaign; `288` procedural mask combinations in Endless `301+`):
 - Original 9: `diamond_45`, `true_heart`, `mixed_diagonal`, `star_pinwheel`, `hex_chevron`, `tilted_parquet_30`, `windmill_pinwheel`, `twin_columns_cap`, `hourglass_bowtie`.
 - Previous 3 multi-zone:
   - `build_mystery_vault_slots` — 4-zone Lv 529-inspired layout (top wall + side chutes + diagonal `?` vault).
@@ -77,6 +77,8 @@ Measured with our zero-booster Rust solver (`solve_level(..., 50_000)`) and 80 g
   - `staggered_weave` (`build_staggered_weave_slots`, Lv 60/340) — Tight alternating horizontal (`0°`) and vertical (`90°`) woven checkerboard bands.
   - `diag_ortho_split` (`build_diag_ortho_split_slots`, Lv 690) — Top 65% tight 45° diagonal grid fused straight into 3 crisp horizontal orthogonal rows at the bottom.
   - `radial_swirl` (`build_radial_swirl_slots`, Lv 663) — Small orthogonal 2×3 core wrapped by an organic swirl of oblique-angle vehicles (`15°, 30°, 60°, 120°, 150°`).
+- **8 parametric outer contours** (`build_procedural_contour_slots`, rotated `0°/30°/45°/60°` parking grids): `proc_octagon`, `proc_superellipse`, `proc_plus_cross`, `proc_shield`, `proc_arch_dome`, `proc_hex_plate`, `proc_ring_donut`, `proc_h_frame`.
+- **Symmetry & architectural void-cutout layer** (`apply_silhouette_transform_and_cutout`): D4 transforms (`id`, `rot90`, `rot180`, `rot270`, `flip_x`, `flip_y`, `diag_t`, `anti_t`) + 14 symmetric void cutouts (`hollow_diamond`, `hollow_square`, `hollow_circle`, `twin_side_notch`, `twin_tb_notch`, `corner_chamfer`, `corner_bites`, `waist_h`, `waist_v`, `cross_slit`, `diag_corners`, `arch_bottom`, `twin_eyes`, `step_corners`), while protecting clean top strips on `twin_garage_wall` mega-tunnel levels.
 
 **Modifier & stream modules:**
 - Clustered mystery vaults (`mystery`) — clusters `?` vehicles around the deepest interior core/ambulances.
@@ -87,9 +89,9 @@ Measured with our zero-booster Rust solver (`solve_level(..., 50_000)`) and 80 g
 
 ## Implemented Endgame Mechanics (12 Colors + 9 New Mechanics)
 
-All backlog items are now implemented in `scripts/gen_shaped_levels.py` and scheduled across the 300-level campaign in `scripts/generate_campaign.py` (with optional schema fields emitted only when active, keeping Lv 1–55 unchanged):
+All mechanics are implemented in `scripts/gen_shaped_levels.py` and scheduled across the 300-level campaign in `scripts/generate_campaign.py` (with optional schema fields emitted only when active, keeping Lv 1–20 clean for onboarding):
 
-- **12-Color Standard Palette** (`ALL_COLORS`): Extends the 9-color base with `brown` (Lv 65), `navy` (Lv 75), and `lavender` (Lv 90).
+- **12-Color Standard Palette** (`ALL_COLORS`): Extends the 9-color base with `brown` (Lv 25), `navy` (Lv 45), and `lavender` (Lv 65).
 
 1. **Bidirectional Vehicles** (`bidirectional: true`, `bidirectional_frac`): Dual-exit `↻` vehicles (non-utility/non-ambulance/non-limo/non-opening) prioritized on `staggered_weave`, `radial_swirl`, and top brick walls.
 2. **Deep Multi-Car Garages** (`garage_depth`): Scales garage queue depth from `3` up to `5–8` (up to `10` supported) on `twin_garage_wall` and `4` on Grandmaster phase 2–3 boards.
@@ -103,22 +105,41 @@ All backlog items are now implemented in `scripts/gen_shaped_levels.py` and sche
 
 ---
 
-## 300-Level Campaign Debut Schedule
+## 300-Level Campaign Debut Schedule (Option A)
 
-Generated via `scripts/generate_campaign.py` (supports `--only` and `--range START END` for parallel slices; `101..300` cycles `ALL_REGIONS[((order - 1) // 10) % 6]` with unique procedural region-themed titles and a `4, 4, 4, 5` bay rhythm):
+Generated via `scripts/gen_shaped_levels.py` (`21..55`) and `scripts/generate_campaign.py` (`56..300`, supporting `--only` and `--range START END`, plus emitting lightweight `levels/manifest.json` for lazy loading; `101..300` cycles `ALL_REGIONS[((order - 1) // 10) % 6]` with 300 unique titles and a `4, 4, 4, 5` bay rhythm):
 
 | Level | Debut / Milestone |
 | --- | --- |
-| **Lv 65** | 10th color: `brown` |
-| **Lv 75** | 11th color: `navy` |
-| **Lv 80** | `bidirectional_frac` (`0.12..0.28`) |
-| **Lv 90** | 12th color: `lavender` |
-| **Lv 100** | `garage_depth` `5–8` on `twin_garage_wall` (5-bay World Tour Finale) |
-| **Lv 115** | `pull_pins` (`1..2`) |
-| **Lv 135** | `lifts` (`1..2` 2-layer underground lift platforms) |
-| **Lv 155** | `fog_count` (`4..9`) |
-| **Lv 175** | `bulldozers` (`1..2`, paired with boulders) |
-| **Lv 195** | `wide_tunnel` (`mega_1` 3–4 lane top-row canopy) |
-| **Lv 215** | `fire_trucks` (`1`, paired with fog/ice) |
-| **Lv 235** | `clamps` (`1`, clamping 2–3 central vehicles) |
-| **Lv 240–300** | Grandmaster Endgame — mixes all mechanics across all 20 silhouettes; Lv 300 is the 5-bay finale (*Grandmaster Zenith*) |
+| **Lv 25** | 10th color: `brown` |
+| **Lv 32** | `chainGroup` golden convoy pairs |
+| **Lv 35** | `bidirectional` (`↻` dual-exit vehicles) |
+| **Lv 45** | 11th color: `navy` |
+| **Lv 55** | `pullPins` (golden pull-rod blockers) |
+| **Lv 65** | 12th color: `lavender` |
+| **Lv 70** | `liftPlatforms` (2-layer underground lift deck) |
+| **Lv 80** | `fogged` (smoke-shrouded clusters) |
+| **Lv 90** | `bulldozer` (utility boulder smasher) |
+| **Lv 100** | `wideGroup` (`mega_1` 4-lane canopy) + `deepGarage` (`4 × 5 = 20` cars, 5-bay *World Tour Finale*) |
+| **Lv 110** | `fireTruck` (utility fog-clear + ice-thaw) |
+| **Lv 120** | `clamps` (wheel clamps locking 2–3 central vehicles) |
+| **Lv 121–300** | Grandmaster Remix — mixes all mechanics across 28 base silhouettes + unique D4/cutout variants; Lv 300 is the 5-bay finale (*Grandmaster Zenith*) |
+| **Lv 301+** | Endless procedural mode (`crates/bus-engine/src/endless.rs`) — mixes all 12 colors, all mechanics, and 288 procedural silhouette masks |
+
+---
+
+## Next-Up Proposals & Polish Backlog
+
+1. **Daily Challenge Highscore Leaderboard** (`bus-server` + `web/`):
+   - Add a `daily_scores` SQLite table indexed by `(date_key, grade_rank, elapsed_seconds, moves)` populated automatically inside `record_level_completion` for `daily-YYYY-MM-DD` clears (daily only — keeps campaign chill and makes every day's board a shared race).
+   - Expose `GET /api/leaderboards/daily/:dateKey` (returns top clears + caller's own rank + player count).
+   - Surface a compact leaderboard right inside the Daily Challenge card and Daily `OutcomeModal` (ranked by bay grade `A+ > A > B > C`, then fastest clear time, then fewest moves).
+2. **Shareable Victory Cards (WhatsApp / Snapchat / Stories)** (`web/`):
+   - Render a crisp portrait PNG victory card (`1080×1350` or `1080×1920`) client-side via HTML5 `<canvas>` right from `OutcomeModal`: region-themed gradient backdrop, level number + title (or Daily date + Daily rank `#1`), bay grade stamp (`A+ ★★★`), clear time, move count, and zero-booster ribbon.
+   - Add a 1-tap **"Share Card"** button using the native Web Share API (`navigator.share({ files: [pngFile], text })`) — opens the phone's built-in share sheet for WhatsApp, Snapchat, Instagram, iMessage, etc. with zero per-platform SDKs — plus a **"Save Image"** / clipboard fallback for desktop and Snapchat/Story posting.
+3. **First-Time Mechanic Intro Callouts:**
+   - Show a brief, dismissible 1-line tip pill on each debut level (`Lv 35, 55, 70, 80, 90, 100, 110, 120`) the first time a player enters it.
+4. **Real-Phone Playtest & Touch Polish:**
+   - Verify pull-pin tap hit-targets, fog/clamp badge legibility, and DPR `2.0` frame rate on mobile devices over LAN (`npm --prefix web run preview -- --host`).
+5. **Generator Fine-Tuning:**
+   - Tighten pull-pin placement on `twin_garage_wall` boards so pins directly gate an active lane rather than flanking open side strips, and mix in a few `6–8` deep single/twin garages across `Lv 121–300`.

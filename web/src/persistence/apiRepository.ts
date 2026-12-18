@@ -5,6 +5,7 @@ import {
   type AuthSession,
   type BayGrade,
   type DailyChallengeRecord,
+  type DailyLeaderboardResponse,
   type PlayerProgress,
   type PlayerSettings,
   type ProgressRepository,
@@ -320,6 +321,25 @@ export class ApiRepository implements ProgressRepository {
     }
     markSyncOptIn(false);
     this.setSyncStatus('local_only');
+  }
+
+  async fetchDailyLeaderboard(dateKey: string): Promise<DailyLeaderboardResponse | null> {
+    try {
+      const response = await this.fetchImpl(
+        `${this.baseUrl}/api/v1/daily/${encodeURIComponent(dateKey)}/leaderboard`,
+        {
+          method: 'GET',
+          credentials: 'include',
+          headers: { Accept: 'application/json' },
+        },
+      );
+      if (!response.ok || !isJsonResponse(response)) {
+        return null;
+      }
+      return (await response.json()) as DailyLeaderboardResponse;
+    } catch {
+      return null;
+    }
   }
 }
 

@@ -16,13 +16,14 @@ A little 3D crowd-matching parking-jam puzzle game I built for my wife and her f
 
 ## What's in it
 
-- **100 levels + endless mode (`Lv 101+`)** cycling through 6 regions (East Asia, South Asia, Middle East, Africa, Latin America, America) with custom Blender `.glb` vehicles, scenery, ground art, and 10 loop track shapes.
-- **Daily Challenge** — one shared puzzle per day (UTC-seeded in Rust/WASM), 1 try only, with mid-game resume.
-- **Solver-checked puzzles** — every campaign level is solvable without boosters, with `A+` / `A` / `B` / `C` grades based on extra bays unlocked, plus Undo, Shuffle, and an off-thread Hint button.
-- **Extra mechanics as you go** — mystery `?` cars, disappearing garages, boulder-locked bays, frozen vehicles, VIP limos, countdown ambulances, and boom gates.
+- **300 levels + endless mode (`Lv 301+`)** cycling through 6 regions (East Asia, South Asia, Middle East, Africa, Latin America, America) with custom Blender `.glb` vehicles, scenery, ground art, 10 loop track shapes, and 28 base silhouettes + symmetry/cutout variants (`298/300` unique layouts), lazy-loaded per level.
+- **Daily Challenge & Daily Board** — one shared puzzle per day (UTC-seeded in Rust/WASM), 1 try only, with mid-game resume and a private Daily Leaderboard ordered by first to clear (showing grade, run time, and finish clock time).
+- **Shareable Victory Cards** — generates an image-only `1080×1350` PNG card for any cleared level or Daily (showing grade, time, moves, and Daily finish rank, with no invite links) that opens your phone's native share sheet for WhatsApp, Snapchat, or Stories.
+- **Solver-checked puzzles & live timer** — every campaign level is solvable without boosters, with a live pause/resume HUD timer, `A+` / `A` / `B` / `C` grades based on extra bays unlocked, plus Undo, Shuffle, and an off-thread Hint button.
+- **12 colors & progressive mechanics (all introduced by Lv 120)** — mystery `?` cars, disappearing & wide multi-lane mega-tunnel garages, boulder-locked bays, frozen vehicles, VIP limos, countdown ambulances, boom gates, golden chained convoys, bidirectional `↻` exits, golden pull-pins, 2-layer underground lift platforms, smoke fog clouds, bulldozers, fire trucks, and wheel clamps.
 - **Synthesized regional audio** — Web Audio synth (no audio files) with a different scale, instrument feel, and bay drum per region.
 - **Works on any screen** — fills the viewport on phones, tablets, and desktops, with an offline PWA service worker.
-- **Optional save sync** — tiny Rust + SQLite backend (`crates/bus-server`) so players can sign in with a Name + PIN and keep their progress even if they clear cookies or switch devices.
+- **Optional save sync** — tiny Rust + SQLite backend (`crates/bus-server`) so players can sign in with a Name + PIN, keep progress across devices, and appear on the Daily Board.
 
 ## Architecture
 
@@ -39,7 +40,7 @@ Caddy (Docker reverse proxy — automatic Let's Encrypt HTTPS + HTTP/3)
             ▼
 bus-server (crates/bus-server — single Rust Axum binary on port 8080)
   ├── Serves static web/dist/ bundle (when STATIC_DIR is set)
-  └── Serves /api/v1/* (Name + PIN auth & monotonic progress merge)
+  └── Serves /api/v1/* (Name + PIN auth, monotonic progress merge & Daily Board)
             │
             ▼
 SQLite (traffic.db — single file in a persistent Docker volume)
@@ -50,7 +51,9 @@ SQLite (traffic.db — single file in a persistent Docker volume)
 | `crates/bus-engine/` | Rust simulation, 2D OBB geometry, validator, solver, and endless/daily generators (native + WASM). |
 | `crates/bus-server/` | Optional Axum + bundled SQLite API and static SPA host (`bus-server reset-pin <name> <new-pin>` CLI included). |
 | `web/` | React + Vite + Three.js frontend, Web Audio synth, persistence layer, service worker, and `.glb` models. |
-| `levels/` | 100 validated campaign level JSON files. |
+| `levels/` | 300 validated campaign level JSON files + lightweight `manifest.json` for lazy loading. |
+| `scripts/` | Python shaped-level & 300-level campaign generators (`gen_shaped_levels.py`, `generate_campaign.py`). |
+| `docs/LEVEL_DESIGN_PLAYBOOK.md` | Design rubric, mechanic debut schedule, and silhouette reference. |
 | `assets/blender/` | Blender 5.3 asset-generation scripts. |
 | `.github/workflows/ci.yml` | Runs tests/builds and pushes the `linux/amd64` Docker image to `ghcr.io` on push to `main`. |
 | `docs/deploy-vps.md` | Short VPS deploy, backup, and PIN-reset notes. |

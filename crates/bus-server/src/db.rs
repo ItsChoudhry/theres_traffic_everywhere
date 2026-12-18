@@ -77,8 +77,180 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
             data_json TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS daily_scores (
+            date_key TEXT NOT NULL,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            grade TEXT,
+            elapsed_seconds INTEGER,
+            moves INTEGER,
+            completed_at TEXT NOT NULL,
+            PRIMARY KEY (date_key, user_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_daily_scores_date_order
+            ON daily_scores(date_key, completed_at ASC);
         ",
-    )
+    )?;
+    backfill_daily_scores(conn)?;
+    Ok(())
+}
+
+pub fn is_valid_date_key(date_key: &str) -> bool {
+    let bytes = date_key.as_bytes();
+    bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+}
+
+fn backfill_daily_scores(conn: &Connection) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare("SELECT user_id, data_json, updated_at FROM progress")?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut items = Vec::new();
+    for row in rows {
+        items.push(row?);
+    }
+    drop(stmt);
+    for (user_id, raw_json, fallback_ts) in items {
+        if let Ok(val) = serde_json::from_str::<Value>(&raw_json) {
+            sync_daily_scores_from_progress(conn, &user_id, &val, Some(&fallback_ts))?;
+        }
+    }
+    Ok(())
+}
+
+fn sync_daily_scores_from_progress(
+    conn: &Connection,
+    user_id: &str,
+    progress: &Value,
+    backfill_ts: Option<&str>,
+) -> rusqlite::Result<()> {
+    let Some(daily_map) = progress.get("dailyChallenges").and_then(Value::as_object) else {
+        return Ok(());
+    };
+    let server_now = now_rfc3339();
+    for (date_key, rec) in daily_map {
+        if !is_valid_date_key(date_key) {
+            continue;
+        }
+        if rec.get("status").and_then(Value::as_str) != Some("won") {
+            continue;
+        }
+        let grade = normalize_grade(rec.get("grade").and_then(Value::as_str));
+        let elapsed_seconds = rec
+            .get("elapsedSeconds")
+            .and_then(Value::as_i64)
+            .filter(|&s| (0..=604_800).contains(&s));
+        let moves = rec.get("moves").and_then(Value::as_i64).filter(|&m| m >= 0);
+        let completed_at = match backfill_ts {
+            Some(fb) => rec
+                .get("completedAt")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(fb)
+                .to_string(),
+            None => server_now.clone(),
+        };
+        conn.execute(
+            "
+            INSERT INTO daily_scores (date_key, user_id, grade, elapsed_seconds, moves, completed_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            ON CONFLICT(date_key, user_id) DO UPDATE SET
+                grade = COALESCE(daily_scores.grade, excluded.grade),
+                elapsed_seconds = COALESCE(daily_scores.elapsed_seconds, excluded.elapsed_seconds),
+                moves = COALESCE(daily_scores.moves, excluded.moves)
+            ",
+            params![date_key, user_id, grade, elapsed_seconds, moves, completed_at],
+        )?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyLeaderboardEntry {
+    pub rank: usize,
+    pub display_name: String,
+    pub grade: Option<String>,
+    pub elapsed_seconds: Option<i64>,
+    pub moves: Option<i64>,
+    pub completed_at: String,
+    pub is_self: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyLeaderboardResponse {
+    pub date_key: String,
+    pub entries: Vec<DailyLeaderboardEntry>,
+    pub my_rank: Option<usize>,
+    pub total_finishers: usize,
+}
+
+pub fn get_daily_leaderboard(
+    conn: &Connection,
+    date_key: &str,
+    viewer_user_id: &str,
+) -> rusqlite::Result<DailyLeaderboardResponse> {
+    let mut stmt = conn.prepare(
+        "
+        SELECT ds.user_id, u.display_name, ds.grade, ds.elapsed_seconds, ds.moves, ds.completed_at
+        FROM daily_scores ds
+        JOIN users u ON u.id = ds.user_id
+        WHERE ds.date_key = ?1
+        ORDER BY ds.completed_at ASC, ds.rowid ASC
+        LIMIT 100
+        ",
+    )?;
+    let rows = stmt.query_map(params![date_key], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?,
+            row.get::<_, Option<i64>>(3)?,
+            row.get::<_, Option<i64>>(4)?,
+            row.get::<_, String>(5)?,
+        ))
+    })?;
+    let mut entries = Vec::new();
+    let mut my_rank = None;
+    for (idx, row) in rows.enumerate() {
+        let (uid, display_name, grade, elapsed_seconds, moves, completed_at) = row?;
+        let rank = idx + 1;
+        let is_self = uid == viewer_user_id;
+        if is_self {
+            my_rank = Some(rank);
+        }
+        entries.push(DailyLeaderboardEntry {
+            rank,
+            display_name,
+            grade,
+            elapsed_seconds,
+            moves,
+            completed_at,
+            is_self,
+        });
+    }
+    let total_finishers: usize = conn.query_row(
+        "SELECT COUNT(*) FROM daily_scores WHERE date_key = ?1",
+        params![date_key],
+        |row| row.get::<_, i64>(0).map(|n| n.max(0) as usize),
+    )?;
+    Ok(DailyLeaderboardResponse {
+        date_key: date_key.to_string(),
+        entries,
+        my_rank,
+        total_finishers,
+    })
 }
 
 pub fn create_user(
@@ -238,6 +410,7 @@ pub fn put_progress(
         ",
         params![user_id, serialized, updated_at],
     )?;
+    sync_daily_scores_from_progress(conn, user_id, &final_val, None)?;
     Ok(final_val)
 }
 

@@ -27,6 +27,7 @@ import { createDefaultRepository } from './persistence/apiRepository';
 import {
   createDefaultProgress,
   type AuthSession,
+  type DailyLeaderboardResponse,
   type PlayerProgress,
   type PlayerSettings,
   type ProgressRepository,
@@ -34,13 +35,16 @@ import {
 } from './persistence/types';
 import { BusSceneCanvas } from './scene/BusSceneCanvas';
 import type { SceneDebugSnapshot, SceneSyncKind } from './scene/BusSceneController';
+import { getRegionForLevelOrder } from './scene/RegionRegistry';
 import { REGION_AUDIO_PROFILES, SoundEngine, soundEngine } from './scene/sound';
 import { installDebugHarness, isDebugHarnessEnabled } from './eval/debugHarness';
 import { ControlDock } from './ui/ControlDock';
+import { DailyLeaderboardModal } from './ui/DailyLeaderboardPanel';
 import { LevelSelectSheet } from './ui/LevelSelectSheet';
 import { MainMenu } from './ui/MainMenu';
 import { computeBayGrade, OutcomeModal } from './ui/OutcomeModal';
 import { SettingsSheet } from './ui/SettingsSheet';
+import { shareVictoryCard, type VictoryCardInput } from './ui/victoryCard';
 import { WelcomeSyncModal } from './ui/WelcomeSyncModal';
 
 const defaultRepository: ProgressRepository = createDefaultRepository();
@@ -122,6 +126,9 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
   });
   const [syncBusy, setSyncBusy] = useState(false);
   const [welcomeSyncOpen, setWelcomeSyncOpen] = useState(false);
+  const [dailyLeaderboardOpen, setDailyLeaderboardOpen] = useState(false);
+  const [dailyLeaderboard, setDailyLeaderboard] = useState<DailyLeaderboardResponse | null>(null);
+  const [dailyLeaderboardLoading, setDailyLeaderboardLoading] = useState(false);
 
   const toastTimerRef = useRef<number | null>(null);
   const outcomeFallbackRef = useRef<number | null>(null);
@@ -143,6 +150,44 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
       setToast((prev) => (prev === message ? null : prev));
     }, 1700);
   }, []);
+
+  const refreshDailyLeaderboard = useCallback(
+    async (dateKey: string) => {
+      if (!repository.fetchDailyLeaderboard) return;
+      setDailyLeaderboardLoading(true);
+      try {
+        const board = await repository.fetchDailyLeaderboard(dateKey);
+        if (board) {
+          setDailyLeaderboard(board);
+        }
+      } finally {
+        setDailyLeaderboardLoading(false);
+      }
+    },
+    [repository],
+  );
+
+  const handleShareCard = useCallback(
+    async (input: VictoryCardInput) => {
+      try {
+        const outcome = await shareVictoryCard(input);
+        if (outcome === 'downloaded') {
+          showToast('Victory card saved!');
+        }
+      } catch {
+        showToast('Could not create victory card.');
+      }
+    },
+    [showToast],
+  );
+
+  useEffect(() => {
+    if (!authSession.authenticated) {
+      setDailyLeaderboard(null);
+      return;
+    }
+    void refreshDailyLeaderboard(getTodayUtcDateKey());
+  }, [authSession.authenticated, refreshDailyLeaderboard]);
 
   // Pause the completion timer whenever manually paused, tab is hidden, or in the menu.
   useEffect(() => {
@@ -572,11 +617,13 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
         return;
       }
 
+      let wonElapsedSecs: number | null = null;
       if (result.state.status === 'playing') {
         levelTimerRef.current.start();
         setManualPaused(false);
       } else if (result.state.status === 'won') {
         const finalSecs = levelTimerRef.current.finishSeconds();
+        wonElapsedSecs = finalSecs;
         setDisplayedSeconds(finalSecs);
         setCompletionSeconds(finalSecs);
         setManualPaused(false);
@@ -636,10 +683,14 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
               status: 'won',
               moves: result.state.moveCount,
               grade: earnedGrade,
+              elapsedSeconds: wonElapsedSecs,
               startedAt: new Date().toISOString(),
               completedAt: new Date().toISOString(),
             })
-            .then(setProgress);
+            .then((saved) => {
+              setProgress(saved);
+              void refreshDailyLeaderboard(dailyDateKey);
+            });
         } else {
           void repository
             .recordLevelCompletion(currentLevel.id, {
@@ -670,6 +721,7 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
       currentLevel,
       repository,
       persistActiveSession,
+      refreshDailyLeaderboard,
       showToast,
     ],
   );
@@ -1047,6 +1099,42 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
     ? formatDailyShortLabel(currentDailyDateKey)
     : undefined;
 
+  const todayDailyRecord = progress.dailyChallenges?.[todayDateKey];
+  const todayBoard = dailyLeaderboard?.dateKey === todayDateKey ? dailyLeaderboard : null;
+  const activeDailyBoard =
+    currentDailyDateKey && dailyLeaderboard?.dateKey === currentDailyDateKey
+      ? dailyLeaderboard
+      : null;
+
+  const shareTodayDailyCardFromMenu = () => {
+    if (!todayDailyRecord || todayDailyRecord.status !== 'won') return;
+    const grade = todayDailyRecord.grade ?? 'A+';
+    const gradeLabel =
+      grade === 'A+'
+        ? 'Base Bays Only!'
+        : grade === 'A'
+          ? '+1 Extra Bay'
+          : grade === 'B'
+            ? '+2 Extra Bays'
+            : 'Cleared';
+    void handleShareCard({
+      isDaily: true,
+      dailyDateKey: todayDateKey,
+      dailyDateLabel: formatDailyShortLabel(todayDateKey),
+      dailyRank: todayBoard?.myRank ?? null,
+      dailyTotalFinishers: todayBoard?.totalFinishers ?? null,
+      levelOrder: 1,
+      levelTitle: 'Daily Challenge',
+      difficulty: 'expert',
+      regionId: 'america',
+      grade,
+      gradeLabel,
+      moves: todayDailyRecord.moves,
+      elapsedSeconds: todayDailyRecord.elapsedSeconds ?? null,
+      playerName: authSession.displayName,
+    });
+  };
+
   return (
     <div className="app-viewport">
       <main className="phone-shell">
@@ -1057,7 +1145,8 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
             totalLevels={CAMPAIGN_LEVELS.length}
             records={progress.levels}
             todayDateKey={todayDateKey}
-            todayDailyRecord={progress.dailyChallenges?.[todayDateKey]}
+            todayDailyRecord={todayDailyRecord}
+            dailyFinishersCount={todayBoard ? todayBoard.totalFinishers : null}
             onPlay={() => {
               soundEngine.unlockSync();
               if (
@@ -1073,6 +1162,13 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
               soundEngine.unlockSync();
               void startDailyChallenge();
             }}
+            onOpenDailyLeaderboard={() => {
+              setDailyLeaderboardOpen(true);
+              if (authSession.authenticated) {
+                void refreshDailyLeaderboard(todayDateKey);
+              }
+            }}
+            onShareDailyCard={shareTodayDailyCardFromMenu}
             onOpenLevels={() => setLevelSheetOpen(true)}
             onOpenSettings={() => setSettingsOpen(true)}
           />
@@ -1329,11 +1425,46 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
                 state={gameState}
                 isDaily={isDailyLevel}
                 dailyDateLabel={currentDailyLabel}
+                dailyLeaderboard={activeDailyBoard}
+                dailyLeaderboardLoading={dailyLeaderboardLoading}
+                authenticated={authSession.authenticated}
                 unsolvableLocked={unsolvableLocked}
                 hasNextLevel={nextLevelId !== null}
                 canUndo={history.length > 0}
                 canUnlockBay={canUnlockBay}
                 elapsedSeconds={completionSeconds}
+                onOpenSignIn={() => {
+                  setOutcomeReady(false);
+                  setScreen('menu');
+                  setSettingsOpen(true);
+                }}
+                onShareCard={() => {
+                  const gradeInfo = computeBayGrade(
+                    Math.max(1, currentLevel.bayCount),
+                    gameState.extraBaysUnlocked,
+                  );
+                  const totalPassengers =
+                    currentLevel.passengerRuns.reduce((sum, r) => sum + r.count, 0) +
+                    (currentLevel.gatedPassengerRuns ?? []).reduce((sum, r) => sum + r.count, 0);
+                  return handleShareCard({
+                    isDaily: isDailyLevel,
+                    dailyDateKey: currentDailyDateKey,
+                    dailyDateLabel: currentDailyLabel ?? null,
+                    dailyRank: activeDailyBoard?.myRank ?? null,
+                    dailyTotalFinishers: activeDailyBoard?.totalFinishers ?? null,
+                    levelOrder: currentLevel.order,
+                    levelTitle: currentLevel.title,
+                    difficulty: currentLevel.difficulty,
+                    regionId: currentLevel.regionTheme ?? getRegionForLevelOrder(currentLevel.order),
+                    grade: gradeInfo.grade,
+                    gradeLabel: gradeInfo.label,
+                    moves: gameState.moveCount,
+                    elapsedSeconds: completionSeconds,
+                    totalPassengers,
+                    pureClear: gameState.boostersUsedCount === 0,
+                    playerName: authSession.displayName,
+                  });
+                }}
                 onNextLevel={() => {
                   if (nextLevelId) void startLevel(nextLevelId);
                 }}
@@ -1423,12 +1554,29 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
           onClose={() => setSettingsOpen(false)}
         />
 
+        <DailyLeaderboardModal
+          open={dailyLeaderboardOpen}
+          dateLabel={formatDailyShortLabel(todayDateKey)}
+          board={todayBoard}
+          loading={dailyLeaderboardLoading}
+          authenticated={authSession.authenticated}
+          canShareCard={todayDailyRecord?.status === 'won'}
+          onShareCard={shareTodayDailyCardFromMenu}
+          onOpenSignIn={() => {
+            setDailyLeaderboardOpen(false);
+            setSettingsOpen(true);
+          }}
+          onRefresh={() => void refreshDailyLeaderboard(todayDateKey)}
+          onClose={() => setDailyLeaderboardOpen(false)}
+        />
+
         <WelcomeSyncModal
           open={
             welcomeSyncOpen &&
             screen === 'menu' &&
             !settingsOpen &&
             !levelSheetOpen &&
+            !dailyLeaderboardOpen &&
             !authSession.authenticated
           }
           busy={syncBusy}
