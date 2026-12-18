@@ -6,7 +6,7 @@ Single-command self-hosting (**Rust server + SQLite + React/Three.js/WASM PWA + 
 Point a domain `A` record at your VPS IP (ports **80** and **443** open), install Docker (`curl -fsSL https://get.docker.com | sh`), then:
 
 ```bash
-git clone https://github.com/<you>/<repo>.git traffic-everywhere
+git clone https://github.com/ItsChoudhry/theres_traffic_everywhere.git traffic-everywhere
 cd traffic-everywhere
 cp .env.example .env
 ```
@@ -14,7 +14,7 @@ cp .env.example .env
 Edit `.env` (must be **lowercase** for `APP_IMAGE`):
 ```env
 DOMAIN=your-domain.com
-APP_IMAGE=ghcr.io/<you>/<repo>:latest
+APP_IMAGE=ghcr.io/itschoudhry/theres_traffic_everywhere:latest
 ```
 
 Pull and start:

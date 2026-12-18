@@ -60,9 +60,9 @@ SQLite (traffic.db — single file in a persistent Docker volume)
 Since gameplay runs in the browser via WebAssembly, the server only serves static files and tiny JSON saves — prebuilt image from GitHub Actions.
 
 ```bash
-git clone https://github.com/<you>/<repo>.git traffic-everywhere
+git clone https://github.com/ItsChoudhry/theres_traffic_everywhere.git traffic-everywhere
 cd traffic-everywhere
-cp .env.example .env   # set DOMAIN and lowercase APP_IMAGE
+cp .env.example .env   # set DOMAIN
 docker compose pull && docker compose up -d
 ```
 
