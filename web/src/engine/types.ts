@@ -8,12 +8,23 @@ export type ColorId =
   | 'orange'
   | 'pink'
   | 'teal'
+  | 'brown'
+  | 'navy'
+  | 'lavender'
   | 'vip'
   | 'medic';
 
 export type Direction = 'N' | 'E' | 'S' | 'W';
 
-export type VehicleKind = 'car' | 'van' | 'bus' | 'coach' | 'limo' | 'ambulance';
+export type VehicleKind =
+  | 'car'
+  | 'van'
+  | 'bus'
+  | 'coach'
+  | 'limo'
+  | 'ambulance'
+  | 'bulldozer'
+  | 'fireTruck';
 
 export type TrackShape =
   | 'oval'
@@ -80,6 +91,8 @@ export interface VehicleDefinition {
   chainGroup?: string;
   ambulanceCountdown?: number;
   frozenDepartures?: number;
+  bidirectional?: boolean;
+  fogged?: boolean;
 }
 
 export interface GarageVehicleSpec {
@@ -96,6 +109,31 @@ export interface GarageDefinition {
   exitDirection: Direction;
   pose?: FreeformPose;
   queue: GarageVehicleSpec[];
+  wideGroup?: string;
+}
+
+export interface PullPinState {
+  id: string;
+  pose: FreeformPose;
+  lengthMilli: number;
+}
+
+export type PullPinDefinition = PullPinState;
+
+export interface LiftPlatformState {
+  id: string;
+  xMilli: number;
+  yMilli: number;
+  widthMilli: number;
+  heightMilli: number;
+  topVehicleIds: string[];
+  hiddenVehicles: VehicleDefinition[];
+}
+
+export interface ClampBlockerState {
+  id: string;
+  targetVehicleIds: string[];
+  remainingDepartures: number;
 }
 
 export interface BlockedBayDefinition {
@@ -134,6 +172,9 @@ export interface LevelDefinition {
   walls: GridPoint[];
   vehicles: VehicleDefinition[];
   garages: GarageDefinition[];
+  pullPins?: PullPinState[];
+  liftPlatforms?: LiftPlatformState[];
+  clamps?: ClampBlockerState[];
   passengerRuns: PassengerRun[];
   boosters: BoosterBudget;
   parMoves?: number;
@@ -154,6 +195,8 @@ export interface VehicleState {
   chainGroup?: string;
   ambulanceCountdown?: number;
   frozenDepartures?: number;
+  bidirectional?: boolean;
+  fogged?: boolean;
 }
 
 export interface ParkedVehicle {
@@ -176,6 +219,7 @@ export interface GarageState {
   exitDirection: Direction;
   pose?: FreeformPose;
   queue: GarageVehicleSpec[];
+  wideGroup?: string;
 }
 
 export type GameStatus = 'playing' | 'won' | 'lost';
@@ -189,6 +233,9 @@ export interface GameState {
   walls: GridPoint[];
   vehicles: VehicleState[];
   garages: GarageState[];
+  pullPins?: PullPinState[];
+  liftPlatforms?: LiftPlatformState[];
+  clamps?: ClampBlockerState[];
   vipBay: ParkedVehicle | null;
   bays: BaySlot[];
   maxExtraBays: number;
@@ -213,9 +260,10 @@ export type GameAction =
   | { type: 'USE_SORT_QUEUE' }
   | { type: 'USE_AIR_LIFT'; vehicleId: string }
   | { type: 'USE_VIP_LIFT'; vehicleId: string }
-  | { type: 'USE_SHUFFLE'; seed: number };
+  | { type: 'USE_SHUFFLE'; seed: number }
+  | { type: 'PULL_PIN'; pinId: string };
 
-export type BlockReason = 'obstacle' | 'insufficient_bays' | 'frozen';
+export type BlockReason = 'obstacle' | 'insufficient_bays' | 'frozen' | 'clamped';
 
 export type SimulationEvent =
   | {
@@ -255,6 +303,13 @@ export type SimulationEvent =
   | { type: 'EXTRA_BAY_UNLOCKED'; newBayCount: number }
   | { type: 'QUEUE_SORTED'; movedCount: number }
   | { type: 'LOT_SHUFFLED'; swappedCount: number }
+  | { type: 'PIN_PULLED'; pinId: string }
+  | { type: 'PIN_BLOCKED'; pinId: string }
+  | { type: 'LIFT_TRIGGERED'; liftId: string; vehicles: VehicleState[] }
+  | { type: 'CLAMP_CRACKED'; clampId: string; remainingDepartures: number }
+  | { type: 'CLAMP_RELEASED'; clampId: string }
+  | { type: 'FOG_CLEARED'; vehicleId: string }
+  | { type: 'UTILITY_DISPATCHED'; vehicleId: string; kind: VehicleKind; affectedCount: number }
   | { type: 'LEVEL_WON'; moveCount: number; pureClear: boolean }
   | { type: 'LEVEL_LOST'; reason: LossReason };
 

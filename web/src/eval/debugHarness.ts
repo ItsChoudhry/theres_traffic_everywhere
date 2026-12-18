@@ -21,6 +21,7 @@ export interface TrafficEverywhereDebugApi {
   getSceneTelemetry: () => SceneDebugSnapshot | null;
   getVehicleScreenPoint: (id: string) => { x: number; y: number } | null;
   dispatchVehicle: (id: string) => void;
+  pullPin: (pinId: string) => void;
   dispatchAction: (action: GameAction) => void;
   undo: () => void;
   restart: () => void;

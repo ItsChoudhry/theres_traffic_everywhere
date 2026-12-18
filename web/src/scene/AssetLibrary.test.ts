@@ -10,6 +10,8 @@ const RUST_OBB_HALF_EXTENTS: Record<VehicleKind, { hw: number; hl: number }> = {
   coach: { hw: 0.43, hl: 1.84 },
   limo: { hw: 0.42, hl: 1.88 },
   ambulance: { hw: 0.40, hl: 0.84 },
+  bulldozer: { hw: 0.40, hl: 0.82 },
+  fireTruck: { hw: 0.42, hl: 1.38 },
 };
 
 describe('getLotScaleSpec vs Rust OBB collision bounds', () => {

@@ -16,6 +16,7 @@ interface BusSceneCanvasProps {
   graphicsQuality?: GraphicsQuality;
   hintVehicleId?: string | null;
   onTapVehicle: (vehicleId: string) => void;
+  onPullPin?: (pinId: string) => void;
   onUnlockBay?: () => void;
   onBaysVisuallyBusy?: () => void;
   onGarageCleared?: (garageId: string) => void;
@@ -33,6 +34,7 @@ export const BusSceneCanvas: React.FC<BusSceneCanvasProps> = ({
   graphicsQuality = 'normal',
   hintVehicleId = null,
   onTapVehicle,
+  onPullPin,
   onUnlockBay,
   onBaysVisuallyBusy,
   onGarageCleared,
@@ -44,8 +46,8 @@ export const BusSceneCanvas: React.FC<BusSceneCanvasProps> = ({
   const controllerRef = useRef<BusSceneController | null>(null);
   const prevStateRef = useRef<GameState | null>(null);
 
-  const callbacksRef = useRef({ onTapVehicle, onUnlockBay, onBaysVisuallyBusy, onGarageCleared, onAnimationsIdle });
-  callbacksRef.current = { onTapVehicle, onUnlockBay, onBaysVisuallyBusy, onGarageCleared, onAnimationsIdle };
+  const callbacksRef = useRef({ onTapVehicle, onPullPin, onUnlockBay, onBaysVisuallyBusy, onGarageCleared, onAnimationsIdle });
+  callbacksRef.current = { onTapVehicle, onPullPin, onUnlockBay, onBaysVisuallyBusy, onGarageCleared, onAnimationsIdle };
 
   useEffect(() => {
     const el = containerRef.current;
@@ -53,6 +55,7 @@ export const BusSceneCanvas: React.FC<BusSceneCanvasProps> = ({
 
     const controller = new BusSceneController(el, {
       onTapVehicle: (vid) => callbacksRef.current.onTapVehicle(vid),
+      onPullPin: (pid) => callbacksRef.current.onPullPin?.(pid),
       onUnlockBay: () => callbacksRef.current.onUnlockBay?.(),
       onBaysVisuallyBusy: () => callbacksRef.current.onBaysVisuallyBusy?.(),
       onGarageCleared: (gid) => callbacksRef.current.onGarageCleared?.(gid),

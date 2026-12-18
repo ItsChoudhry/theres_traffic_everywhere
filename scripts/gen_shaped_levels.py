@@ -7,8 +7,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LEVELS_DIR = ROOT / "levels"
 
-ALL_COLORS = ["red", "blue", "cyan", "yellow", "green", "purple", "orange", "pink", "teal"]
+ALL_COLORS = ["red", "blue", "cyan", "yellow", "green", "purple", "orange", "pink", "teal", "brown", "navy", "lavender"]
 TRACK_SHAPES = ["oval", "capsule", "heart", "arch", "kidney"]
+UTILITY_KINDS = ("bulldozer", "fireTruck")
 
 # Exact OBB extents matching crates/bus-engine/src/obb.rs
 OBB_DIMS = {
@@ -18,7 +19,16 @@ OBB_DIMS = {
     "coach": (0.43, 1.84, 4, 40),
     "limo": (0.42, 1.88, 4, 24),
     "ambulance": (0.40, 0.84, 2, 8),
+    "bulldozer": (0.40, 0.82, 2, 0),
+    "fireTruck": (0.42, 1.34, 3, 0),
 }
+
+
+def make_pin_obb(cx, cy, angle_deg, length=2.8, hw=0.20):
+    rad = math.radians(angle_deg)
+    fx, fy = math.cos(rad), math.sin(rad)
+    rx, ry = -fy, fx
+    return (cx, cy, fx, fy, rx, ry, length * 0.5, hw)
 
 
 def make_garage_obb(cx, cy, angle_deg):
@@ -205,7 +215,7 @@ def peel_order_with_disappearing_garages(vehicles, garages, w, h):
     spawn_ready()
     peel_events = []
     guard = 0
-    while active_vehs and guard < 400:
+    while active_vehs and guard < 800:
         guard += 1
         gar_obbs = [sg["obb"] for sg in sim_garages if sg["queue"]]
         popped_idx = None
@@ -1078,6 +1088,250 @@ def build_twin_columns_cap_slots(w, h, target_buses, rng, target_limos=0, target
     return slots
 
 
+def _try_add_slot(slots, placed_obbs, cx, cy, ang, kind, w, h, margin=-0.06, pad=0.16):
+    obb = make_obb(cx, cy, ang, kind)
+    if not obb_in_bounds(obb, w, h, pad=pad):
+        return False
+    if any(obb_overlap(obb, o, margin=margin) for o in placed_obbs):
+        return False
+    placed_obbs.append(obb)
+    slots.append((cx, cy, ang % 360, kind))
+    return True
+
+
+def _pick_sized_kind(rng, prefer_kinds, limo_rem, coach_rem):
+    if limo_rem > 0 and "limo" in prefer_kinds:
+        return "limo"
+    if coach_rem > 0 and "coach" in prefer_kinds:
+        return "coach"
+    return rng.choice([k for k in prefer_kinds if k not in ("limo", "coach")] or ["van", "car"])
+
+
+def build_mystery_vault_slots(w, h, rng, target_limos=0, target_coaches=0):
+    """
+    4-zone multi-architecture layout inspired by Bus Traffic Fever Lv 529:
+    - Top horizontal brick wall (buses/vans/coaches)
+    - Bottom-left vertical FIFO drop-chutes (deep columns)
+    - Bottom-center diagonal 45° mystery vault + flanking vertical guard lanes
+    - Bottom-right horizontal side-chute stack
+    """
+    slots, placed = [], []
+    limo_rem, coach_rem = target_limos, target_coaches
+
+    def place_any(cx, cy, ang, prefs):
+        nonlocal limo_rem, coach_rem
+        for k in prefs:
+            if k == "limo" and limo_rem <= 0:
+                continue
+            if k == "coach" and coach_rem <= 0:
+                continue
+            if _try_add_slot(slots, placed, cx, cy, ang, k, w, h):
+                if k == "limo":
+                    limo_rem -= 1
+                elif k == "coach":
+                    coach_rem -= 1
+                return True
+        return False
+
+    # Zone 1: Top horizontal brick wall (rows 0.55 .. 3.45)
+    wall_rows = [0.6 + r * 0.96 for r in range(4 if h >= 13 else 3)]
+    for ry in wall_rows:
+        x = 1.15
+        while x < w - 0.9:
+            prefs = ["coach", "bus", "van", "car"] if (coach_rem > 0 and rng.random() < 0.35) else ["bus", "van", "car"]
+            before = len(slots)
+            if place_any(x, ry, 0, prefs):
+                placed_k = slots[-1][3]
+                x += OBB_DIMS[placed_k][1] * 2 + 0.16
+            else:
+                x += 0.95
+            if len(slots) == before and x > w - 0.5:
+                break
+
+    y_top = wall_rows[-1] + 0.95
+    y_bot = h - 0.65
+    # Zone 2: Bottom-left vertical FIFO drop-chutes (3 columns)
+    left_cols = [0.65, 1.62, 2.59]
+    for lx in left_cols:
+        y = y_top + 0.6
+        while y < y_bot - 0.4:
+            if place_any(lx, y, 90, ["bus", "van", "car"]):
+                y += OBB_DIMS[slots[-1][3]][1] * 2 + 0.16
+            else:
+                y += 1.0
+
+    # Zone 4: Bottom-right horizontal side-chutes (x from w-4.6 to w-0.5)
+    right_start = max(w * 0.64, w - 4.8)
+    y = y_top + 0.1
+    while y < y_bot - 0.2:
+        x = right_start + 0.9
+        while x < w - 0.8:
+            prefs = ["limo", "coach", "bus", "van", "car"] if (y > y_bot - 1.2 and limo_rem > 0) else ["van", "car", "bus"]
+            if place_any(x, y, 0, prefs):
+                x += OBB_DIMS[slots[-1][3]][1] * 2 + 0.16
+            else:
+                x += 1.1
+        y += 0.96
+
+    # Zone 3: Bottom-center diagonal 45° mystery vault + flanking vertical guard lanes
+    cx_mid = (left_cols[-1] + right_start) * 0.5
+    for gx in (cx_mid - 1.45, cx_mid + 1.45):
+        y = y_top + 0.7
+        while y < y_bot - 0.4:
+            if place_any(gx, y, 90, ["limo", "bus", "van", "car"]):
+                y += OBB_DIMS[slots[-1][3]][1] * 2 + 0.18
+            else:
+                y += 1.0
+    # Diagonal core stack
+    y = y_top + 0.85
+    while y < y_bot - 0.5:
+        if place_any(cx_mid, y, 45, ["bus", "van", "car"]):
+            y += 1.42
+        else:
+            y += 0.95
+
+    return slots
+
+
+def build_pillar_fortress_slots(w, h, rng, target_limos=0, target_coaches=0):
+    """
+    Pillar-gatekeeper fortress inspired by Bus Traffic Fever Lv 305 & Lv 569:
+    - Two vertical pillar-gatekeeper columns acting as sliding doors
+    - Dense horizontal brick stacks trapped between and beside the pillars
+    - Outer vertical comb wings
+    """
+    slots, placed = [], []
+    limo_rem, coach_rem = target_limos, target_coaches
+
+    def place_any(cx, cy, ang, prefs):
+        nonlocal limo_rem, coach_rem
+        for k in prefs:
+            if k == "limo" and limo_rem <= 0:
+                continue
+            if k == "coach" and coach_rem <= 0:
+                continue
+            if _try_add_slot(slots, placed, cx, cy, ang, k, w, h):
+                if k == "limo":
+                    limo_rem -= 1
+                elif k == "coach":
+                    coach_rem -= 1
+                return True
+        return False
+
+    p_left = w * 0.30
+    p_right = w * 0.70
+    # Vertical pillar gatekeepers (long buses/coaches/limos!)
+    for px in (p_left, p_right):
+        y = 1.6
+        while y < h - 1.2:
+            if place_any(px, y, 90, ["limo", "coach", "bus", "van", "car"]):
+                y += OBB_DIMS[slots[-1][3]][1] * 2 + 0.18
+            else:
+                y += 1.1
+
+    # Center horizontal brick vault trapped between the two pillars
+    cx_mid = w * 0.50
+    y = 0.7
+    while y < h - 0.6:
+        if place_any(cx_mid, y, 0, ["coach", "bus", "van", "car"]):
+            y += 0.96
+        else:
+            # Try two side-by-side cars/vans if room
+            place_any(cx_mid - 1.15, y, 0, ["car"])
+            place_any(cx_mid + 1.15, y, 0, ["car"])
+            y += 0.96
+
+    # Left & right wings: alternating horizontal brick stacks and vertical comb columns
+    for wing_x in (0.65, 1.62, w - 1.62, w - 0.65):
+        if abs(wing_x - p_left) < 0.95 or abs(wing_x - p_right) < 0.95:
+            continue
+        y = 1.2
+        while y < h - 0.9:
+            prefs = ["coach", "bus", "van", "car"] if rng.random() < 0.3 else ["bus", "van", "car"]
+            if place_any(wing_x, y, 90, prefs):
+                y += OBB_DIMS[slots[-1][3]][1] * 2 + 0.16
+            else:
+                y += 1.0
+
+    # Fill any top/bottom horizontal cap buses
+    for cy in (0.65, h - 0.65):
+        for cx in (p_left - 1.6, p_right + 1.6):
+            place_any(cx, cy, 0, ["van", "car"])
+
+    return slots
+
+
+def build_quilt_bastion_slots(w, h, rng, target_limos=0, target_coaches=0):
+    """
+    Stitched multi-zone quilt inspired by Bus Traffic Fever Lv 230 & Lv 719:
+    - Orthogonal perimeter frame (0° top/bottom, 90° left/right)
+    - 4 interior quadrants alternating 45° and 135° diagonal strips
+    - Central orthogonal VIP/coach core
+    """
+    slots, placed = [], []
+    limo_rem, coach_rem = target_limos, target_coaches
+
+    def place_any(cx, cy, ang, prefs):
+        nonlocal limo_rem, coach_rem
+        for k in prefs:
+            if k == "limo" and limo_rem <= 0:
+                continue
+            if k == "coach" and coach_rem <= 0:
+                continue
+            if _try_add_slot(slots, placed, cx, cy, ang, k, w, h):
+                if k == "limo":
+                    limo_rem -= 1
+                elif k == "coach":
+                    coach_rem -= 1
+                return True
+        return False
+
+    # Outer frame: top & bottom horizontal
+    for cy in (0.6, h - 0.6):
+        x = 1.2
+        while x < w - 1.0:
+            prefs = ["limo", "coach", "bus", "van", "car"] if (cy > h - 1.0 and limo_rem > 0) else ["coach", "bus", "van", "car"]
+            if place_any(x, cy, 0, prefs):
+                x += OBB_DIMS[slots[-1][3]][1] * 2 + 0.16
+            else:
+                x += 1.1
+
+    # Outer frame: left & right vertical
+    for cx in (0.6, w - 0.6):
+        y = 2.0
+        while y < h - 1.8:
+            if place_any(cx, y, 90, ["bus", "van", "car"]):
+                y += OBB_DIMS[slots[-1][3]][1] * 2 + 0.16
+            else:
+                y += 1.1
+
+    # Central horizontal/vertical VIP core
+    place_any(w * 0.5, h * 0.5, 90 if rng.random() < 0.5 else 0, ["limo", "coach", "bus", "van"])
+
+    # 4 diagonal quadrants alternating 45° and 135°
+    mx, my = w * 0.5, h * 0.5
+    quads = [
+        (1.6, mx - 0.4, 1.6, my - 0.4, 45),
+        (mx + 0.4, w - 1.6, 1.6, my - 0.4, 135),
+        (1.6, mx - 0.4, my + 0.4, h - 1.6, 135),
+        (mx + 0.4, w - 1.6, my + 0.4, h - 1.6, 45),
+    ]
+    for x0, x1, y0, y1, ang in quads:
+        rad = math.radians(ang)
+        ux, uy = math.cos(rad), math.sin(rad)
+        vx, vy = -uy, ux
+        qcx, qcy = (x0 + x1) * 0.5, (y0 + y1) * 0.5
+        for iv in range(-3, 4):
+            for iu in (-1.3, 0.0, 1.3):
+                px = qcx + iu * ux * 1.15 + iv * vx * 0.98
+                py = qcy + iu * uy * 1.15 + iv * vy * 0.98
+                if x0 - 0.2 <= px <= x1 + 0.2 and y0 - 0.2 <= py <= y1 + 0.2:
+                    prefs = ["bus", "van", "car"] if abs(iu) < 0.1 else ["van", "car"]
+                    place_any(px, py, ang, prefs)
+
+    return slots
+
+
 def build_hourglass_bowtie_slots(w, h, target_buses, rng, target_limos=0, target_coaches=0, target_vans=0):
     """Dense sculpted hourglass / bowtie silhouette: two opposing 45° cones pinching into a bottleneck!"""
     lw = int(round(w * 1.24))
@@ -1102,6 +1356,351 @@ def build_hourglass_bowtie_slots(w, h, target_buses, rng, target_limos=0, target
     )
 
 
+def _fill_axis_line(place_any, start, end, fixed, horizontal, rng, coach_prob=0.25, allow_limo=False, gap=0.16):
+    """Packs vehicles edge-aligned along a horizontal or vertical line from `start` to `end`."""
+    cur = start
+    while cur < end - 0.8:
+        prefs = []
+        if allow_limo and rng.random() < 0.35:
+            prefs.append("limo")
+        if rng.random() < coach_prob:
+            prefs.append("coach")
+        prefs.extend(["bus", "van", "car"])
+        placed_kind = None
+        for k in prefs:
+            hl = OBB_DIMS[k][1]
+            c = cur + hl
+            if c + hl > end + 0.14:
+                continue
+            cx, cy, ang = (c, fixed, 0) if horizontal else (fixed, c, 90)
+            if place_any(cx, cy, ang, [k]):
+                placed_kind = k
+                break
+        if placed_kind is not None:
+            cur += OBB_DIMS[placed_kind][1] * 2 + gap
+        else:
+            cur += 0.90
+
+
+def _make_placer(slots, placed, w, h, target_limos, target_coaches, margin=-0.05, pad=0.16):
+    state = [target_limos, target_coaches]
+
+    def place_any(cx, cy, ang, prefs):
+        for k in prefs:
+            if k == "limo" and state[0] <= 0:
+                continue
+            if k == "coach" and state[1] <= 0:
+                continue
+            if _try_add_slot(slots, placed, cx, cy, ang, k, w, h, margin=margin, pad=pad):
+                if k == "limo":
+                    state[0] -= 1
+                elif k == "coach":
+                    state[1] -= 1
+                return True
+        return False
+
+    return place_any
+
+
+def build_x_cross_slots(w, h, rng, target_limos=0, target_coaches=0):
+    """
+    Two thick 45°/135° diagonal arms forming a bold X with clean negative space
+    and a horizontal top cap bar (inspired by Bus Traffic Fever Lv 200).
+    """
+    slots, placed = [], []
+    place_any = _make_placer(slots, placed, w, h, target_limos, target_coaches, margin=-0.05)
+    cx0, cy0 = w * 0.5, h * 0.5 + 0.85
+
+    # Horizontal top cap bar (2 rows)
+    for ry in (0.62, 1.58):
+        _fill_axis_line(place_any, 0.25, w - 0.25, ry, True, rng, coach_prob=0.35, allow_limo=(ry < 1.0))
+
+    # Two thick diagonal arms (45° and 135°)
+    for ang in (45, 135):
+        rad = math.radians(ang)
+        ux, uy = math.cos(rad), math.sin(rad)
+        vx, vy = -uy, ux
+        for iv in (0.0, -1.02, 1.02, -2.02, 2.02):
+            iu = -5.6
+            while iu <= 5.6:
+                if abs(iv) > 1.5 and abs(iu) < 1.85:
+                    iu += 1.65
+                    continue
+                px = cx0 + iu * ux + iv * vx
+                py = cy0 + iu * uy + iv * vy
+                if py < 2.25:
+                    iu += 1.65
+                    continue
+                if abs(iv) < 0.1 and abs(iu) > 1.0:
+                    prefs = ["coach", "bus", "van", "car"] if rng.random() < 0.3 else ["bus", "van", "car"]
+                else:
+                    prefs = ["bus", "van", "car"] if abs(iu) > 1.4 else ["van", "car"]
+                if place_any(px, py, ang, prefs):
+                    iu += OBB_DIMS[slots[-1][3]][1] * 2 + 0.16
+                else:
+                    iu += 1.15
+
+    # Bottom outer corner feet preserving the clean center-bottom V notch
+    for fx in (1.25, w - 1.25):
+        place_any(fx, h - 0.62, 0, ["bus", "van", "car"])
+
+    return slots
+
+
+def build_butterfly_spine_slots(w, h, rng, target_limos=0, target_coaches=0):
+    """
+    Single vertical spine down the center with symmetric angled (30°/150° or 45°/135°)
+    chevron wings fanning left and right (inspired by Bus Traffic Fever Lv 275).
+    """
+    slots, placed = [], []
+    place_any = _make_placer(slots, placed, w, h, target_limos, target_coaches, margin=-0.05)
+    cx0, cy0 = w * 0.5, h * 0.5
+    ang_a, ang_b = rng.choice([(30, 150), (45, 135)])
+
+    # Single vertical spine down dead center
+    _fill_axis_line(place_any, 0.35, h - 0.35, cx0, False, rng, coach_prob=0.45, allow_limo=True, gap=0.18)
+
+    # Symmetric chevron wings fanning left & right with subtle waist taper
+    y = 1.05
+    while y <= h - 0.95:
+        ny = (y - cy0) / max(1.0, cy0)
+        reach = (w * 0.5 - 0.95) * (0.72 + 0.28 * abs(ny))
+        dx = 1.75
+        while dx <= reach:
+            for side in (-1, 1):
+                if ny < 0:
+                    ang = ang_a if side < 0 else ang_b
+                else:
+                    ang = ang_b if side < 0 else ang_a
+                prefs = ["bus", "van", "car"] if (dx >= 2.8 and abs(ny) > 0.25) else ["van", "car"]
+                place_any(cx0 + side * dx, y, ang, prefs)
+            dx += 1.48
+        y += 1.12
+
+    return slots
+
+
+def build_chevron_crown_slots(w, h, rng, target_limos=0, target_coaches=0):
+    """
+    Nested symmetric V chevrons pointing toward top or bottom (flipped 180° half the time)
+    leaving room for a central garage in the mouth (inspired by Bus Traffic Fever Lv 20/675).
+    """
+    slots, placed = [], []
+    place_any = _make_placer(slots, placed, w, h, target_limos, target_coaches, margin=-0.05)
+    cx0 = w * 0.5
+    flip = rng.random() < 0.5
+    dy_sign = 1 if flip else -1
+
+    # Central trigger vehicle sitting at the mouth of the V so a garage can anchor right behind it
+    trig_y = (h - 2.35) if flip else 2.35
+    place_any(cx0, trig_y, 270 if flip else 90, ["van", "car"])
+
+    # Nested V chevrons
+    n_chevrons = 8 if h >= 13 else 7
+    for k in range(n_chevrons):
+        apex_y = (1.15 + k * 1.62) if flip else (h - 1.15 - k * 1.62)
+        for side in (-1, 1):
+            ang = (135 if side < 0 else 45) if flip else (45 if side < 0 else 135)
+            d = 1.18
+            while d <= w * 0.85:
+                px = cx0 + side * d * 0.76
+                py = apex_y + dy_sign * d * 0.76
+                # Keep the central garage pocket clear at the mouth
+                in_pocket = abs(px - cx0) < 1.30 and ((flip and py > h - 3.35) or (not flip and py < 3.35))
+                if not in_pocket and 0.45 <= px <= w - 0.45 and 0.45 <= py <= h - 0.45:
+                    prefs = ["coach", "bus", "van", "car"] if (k in (2, 3, 4) and d > 2.0 and rng.random() < 0.25) else ["bus", "van", "car"]
+                    if place_any(px, py, ang, prefs):
+                        d += OBB_DIMS[slots[-1][3]][1] * 2 + 0.14
+                        continue
+                d += 1.05
+
+    # Vertical crown-edge side accents
+    for sx in (0.62, w - 0.62):
+        _fill_axis_line(place_any, 0.55, h - 0.55, sx, False, rng, coach_prob=0.15, allow_limo=False)
+
+    return slots
+
+
+def build_same_color_core_slots(w, h, rng, target_limos=0, target_coaches=0):
+    """
+    4-5 horizontal buses/coaches stacked tightly in the dead center (painted one uniform
+    non-opening color in generate_shaped_level), boxed in by vertical pillar columns +
+    outer wings (inspired by Bus Traffic Fever Lv 115).
+    """
+    slots, placed = [], []
+    place_any = _make_placer(slots, placed, w, h, target_limos, target_coaches, margin=-0.05)
+    cx0, cy0 = w * 0.5, h * 0.5
+
+    # Dead-center stack of 5 horizontal buses/coaches (never limo so core paints uniformly!)
+    for k in range(5):
+        ry = cy0 + (k - 2) * 0.96
+        place_any(cx0, ry, 0, ["coach", "bus", "van"])
+
+    # Left & right vertical pillar columns boxing in the core
+    pillar_off = 2.56
+    for px in (cx0 - pillar_off, cx0 + pillar_off):
+        _fill_axis_line(place_any, 0.55, h - 0.55, px, False, rng, coach_prob=0.35, allow_limo=True)
+
+    # Outer left & right vertical wings
+    for wx in (0.62, 1.58, 2.54, w - 2.54, w - 1.58, w - 0.62):
+        if abs(wx - (cx0 - pillar_off)) < 0.92 or abs(wx - (cx0 + pillar_off)) < 0.92:
+            continue
+        _fill_axis_line(place_any, 0.55, h - 0.55, wx, False, rng, coach_prob=0.20, allow_limo=False)
+
+    # Top & bottom horizontal cap bars closing the center box
+    for ry in (0.62, 1.58, 2.54, h - 2.54, h - 1.58, h - 0.62):
+        if abs(ry - cy0) < 2.55:
+            continue
+        _fill_axis_line(place_any, cx0 - pillar_off + 0.65, cx0 + pillar_off - 0.65, ry, True, rng, coach_prob=0.30, allow_limo=(ry < 1.0 or ry > h - 1.0))
+
+    return slots
+
+
+def build_twin_garage_wall_slots(w, h, rng, target_limos=0, target_coaches=0, wide_tunnel=False):
+    """
+    Top open strip (for back-to-back twin garages firing left & right, or a wide multi-lane
+    downward tunnel when `wide_tunnel=True`) above a massive uniform vertical FIFO drop-wall
+    (all columns vertical 90°, 3-4 deep; inspired by Bus Traffic Fever Lv 100).
+    """
+    slots, placed = [], []
+    place_any = _make_placer(slots, placed, w, h, target_limos, target_coaches, margin=-0.05)
+    cx0 = w * 0.5
+
+    if not wide_tunnel:
+        # Two aligned horizontal triggers in the top strip so twin garages anchor back-to-back at center
+        place_any(cx0 - 2.35, 0.92, 180, ["car", "van"])
+        place_any(cx0 + 2.35, 0.92, 0, ["car", "van"])
+
+    # Massive uniform vertical FIFO drop-wall
+    y_start = 3.05 if wide_tunnel else 2.15
+    col_step = 0.98
+    n_cols = max(8, int((w - 0.4) // col_step))
+    start_x = cx0 - (n_cols - 1) * col_step * 0.5
+    for ci in range(n_cols):
+        col_x = start_x + ci * col_step
+        allow_limo = ci in (1, n_cols - 2)
+        _fill_axis_line(place_any, y_start, h - 0.25, col_x, False, rng, coach_prob=0.22, allow_limo=allow_limo, gap=0.16)
+
+    return slots
+
+
+def build_staggered_weave_slots(w, h, rng, target_limos=0, target_coaches=0):
+    """
+    Tight alternating horizontal (0°) and vertical (90°) checkerboard/woven bands
+    (inspired by Bus Traffic Fever Lv 60/340).
+    """
+    slots, placed = [], []
+    place_any = _make_placer(slots, placed, w, h, target_limos, target_coaches, margin=-0.05)
+    tile = 3.08
+    nbx = max(3, int(round((w - 0.3) / tile)))
+    nby = max(3, int(round((h - 0.3) / tile)))
+    ox0 = (w - nbx * tile) * 0.5 + tile * 0.5
+    oy0 = (h - nby * tile) * 0.5 + tile * 0.5
+
+    for by in range(nby):
+        for bx in range(nbx):
+            bcx = ox0 + bx * tile
+            bcy = oy0 + by * tile
+            horiz = (bx + by) % 2 == 0
+            for off in (-0.96, 0.0, 0.96):
+                if horiz:
+                    prefs = ["limo", "coach", "bus", "van", "car"] if (by in (0, nby - 1) and off == 0.0) else ["bus", "van", "car"]
+                    place_any(bcx, bcy + off, 0, prefs)
+                else:
+                    prefs = ["coach", "bus", "van", "car"] if off == 0.0 else ["bus", "van", "car"]
+                    place_any(bcx + off, bcy, 90, prefs)
+
+    return slots
+
+
+def build_diag_ortho_split_slots(w, h, rng, target_limos=0, target_coaches=0):
+    """
+    Top 65% is a tight 45° diagonal grid fused straight into 2-3 crisp horizontal
+    orthogonal rows at the bottom (inspired by Bus Traffic Fever Lv 690).
+    """
+    slots, placed = [], []
+    place_any = _make_placer(slots, placed, w, h, target_limos, target_coaches, margin=-0.05)
+
+    # Bottom 30%: 3 crisp horizontal orthogonal rows
+    bot_rows = [h - 0.62 - r * 0.98 for r in range(3)]
+    for ri, ry in enumerate(bot_rows):
+        _fill_axis_line(place_any, 0.25, w - 0.25, ry, True, rng, coach_prob=0.35, allow_limo=(ri == 0))
+
+    # Top 65%: tight 45° diagonal grid
+    split_y = bot_rows[-1] - 0.85
+    cx0, cy0 = w * 0.5, split_y * 0.5
+    rad = math.radians(45)
+    ux, uy = math.cos(rad), math.sin(rad)
+    vx, vy = -uy, ux
+    for iv in range(-9, 10):
+        iu = -9.0
+        while iu <= 9.0:
+            px = cx0 + iu * 0.98 * ux + iv * 0.98 * vx
+            py = cy0 + iu * 0.98 * uy + iv * 0.98 * vy
+            if 0.35 <= px <= w - 0.35 and 0.35 <= py <= split_y - 0.15:
+                ang = 45 if (iv % 2 == 0 or rng.random() < 0.72) else 135
+                prefs = ["coach", "bus", "van", "car"] if rng.random() < 0.22 else ["bus", "van", "car"]
+                if place_any(px, py, ang, prefs):
+                    iu += 2.35 if slots[-1][3] in ("coach", "bus") else 1.85
+                    continue
+            iu += 0.95
+
+    return slots
+
+
+def build_radial_swirl_slots(w, h, rng, target_limos=0, target_coaches=0):
+    """
+    Small orthogonal 2x3 core wrapped by an organic swirl of mixed oblique-angle vehicles
+    (15°, 30°, 60°, 120°, 150°) with subtle breathing room (inspired by Bus Traffic Fever Lv 663).
+    """
+    slots, placed = [], []
+    place_any = _make_placer(slots, placed, w, h, target_limos, target_coaches, margin=-0.06)
+    cx0, cy0 = w * 0.5, h * 0.5
+    oblique_set = (15, 30, 60, 120, 150)
+
+    def snap_oblique(deg):
+        d = deg % 180
+        return min(oblique_set, key=lambda a: min(abs(a - d), 180 - abs(a - d)))
+
+    # Small orthogonal 2x3 core
+    for dy in (-0.96, 0.0, 0.96):
+        for dx in (-0.94, 0.94):
+            place_any(cx0 + dx, cy0 + dy, 0, ["car"])
+
+    # Concentric organic swirl rings
+    max_r = min(w, h) * 0.5 - 0.55
+    r = 2.85
+    ring_idx = 0
+    while r <= max_r + 0.15:
+        n_items = max(7, int(round(2.0 * math.pi * r / 2.20)))
+        for k in range(n_items):
+            theta = (360.0 / n_items) * k + ring_idx * 19.0
+            rad = math.radians(theta)
+            px = cx0 + math.cos(rad) * r
+            py = cy0 + math.sin(rad) * r
+            ang = snap_oblique(theta + 74.0)
+            if ring_idx >= 1 and k % 3 == 0:
+                prefs = ["limo", "coach", "bus", "van", "car"]
+            elif ring_idx >= 1:
+                prefs = ["bus", "van", "car"]
+            else:
+                prefs = ["van", "car"]
+            place_any(px, py, ang, prefs)
+        r += 1.12
+        ring_idx += 1
+
+    # Corner fillers preserving the oblique swirl
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            ang = 150 if sx * sy > 0 else 30
+            for d_off in (0.95, 1.95):
+                px = (w - d_off) if sx > 0 else d_off
+                py = (h - d_off) if sy > 0 else d_off
+                place_any(px, py, ang, ["van", "car"])
+
+    return slots
+
+
 def generate_shaped_level(cfg):
     rng = random.Random(cfg["seed"])
     w, h = cfg["w"], cfg["h"]
@@ -1115,6 +1714,15 @@ def generate_shaped_level(cfg):
     want_frozen = cfg.get("frozen", 0)
     want_boom_gates = cfg.get("boom_gates", 0)
     want_boulders = cfg.get("boulders", [])
+    want_garage_depth = cfg.get("garage_depth", None)
+    want_wide_tunnel = bool(cfg.get("wide_tunnel", False))
+    want_bidir_frac = float(cfg.get("bidirectional_frac", 0.0))
+    want_fog_count = int(cfg.get("fog_count", 0))
+    want_bulldozers = int(cfg.get("bulldozers", 0))
+    want_fire_trucks = int(cfg.get("fire_trucks", 0))
+    want_pull_pins = int(cfg.get("pull_pins", 0))
+    want_lifts = int(cfg.get("lifts", 0))
+    want_clamps = int(cfg.get("clamps", 0))
     target_min_veh = cfg.get("min_veh", 26)
 
     best_vehicles = None
@@ -1162,6 +1770,28 @@ def generate_shaped_level(cfg):
             slots = build_twin_columns_cap_slots(w, h, cfg["buses"], sub_rng, target_limos=want_limos, target_coaches=want_coaches, prefer_bigger=order_num >= 11)
         elif shape_style == "hourglass_bowtie":
             slots = build_hourglass_bowtie_slots(w, h, cfg["buses"], sub_rng, target_limos=want_limos, target_coaches=want_coaches, target_vans=want_vans if order_num >= 11 else 0)
+        elif shape_style == "mystery_vault":
+            slots = build_mystery_vault_slots(w, h, sub_rng, target_limos=want_limos, target_coaches=want_coaches)
+        elif shape_style == "pillar_fortress":
+            slots = build_pillar_fortress_slots(w, h, sub_rng, target_limos=want_limos, target_coaches=want_coaches)
+        elif shape_style == "quilt_bastion":
+            slots = build_quilt_bastion_slots(w, h, sub_rng, target_limos=want_limos, target_coaches=want_coaches)
+        elif shape_style == "x_cross":
+            slots = build_x_cross_slots(w, h, sub_rng, target_limos=want_limos, target_coaches=want_coaches)
+        elif shape_style == "butterfly_spine":
+            slots = build_butterfly_spine_slots(w, h, sub_rng, target_limos=want_limos, target_coaches=want_coaches)
+        elif shape_style == "chevron_crown":
+            slots = build_chevron_crown_slots(w, h, sub_rng, target_limos=want_limos, target_coaches=want_coaches)
+        elif shape_style == "same_color_core":
+            slots = build_same_color_core_slots(w, h, sub_rng, target_limos=want_limos, target_coaches=want_coaches)
+        elif shape_style == "twin_garage_wall":
+            slots = build_twin_garage_wall_slots(w, h, sub_rng, target_limos=want_limos, target_coaches=want_coaches, wide_tunnel=want_wide_tunnel)
+        elif shape_style == "staggered_weave":
+            slots = build_staggered_weave_slots(w, h, sub_rng, target_limos=want_limos, target_coaches=want_coaches)
+        elif shape_style == "diag_ortho_split":
+            slots = build_diag_ortho_split_slots(w, h, sub_rng, target_limos=want_limos, target_coaches=want_coaches)
+        elif shape_style == "radial_swirl":
+            slots = build_radial_swirl_slots(w, h, sub_rng, target_limos=want_limos, target_coaches=want_coaches)
         elif shape_style == "star_pinwheel":
             arms = 5 if order_num % 2 == 1 else 6
             rings = 3 if w >= 12 else 2
@@ -1248,16 +1878,138 @@ def generate_shaped_level(cfg):
                             converted += 1
                         break
 
-    # 2. Place 1-3 Disappearing Angled Garages (holding 3 queued vehicles each!)
+    # 2. Place 1-3 Disappearing Angled Garages (or 3-4 lane `wide_tunnel` when requested!)
     # Prefers interior positions that ACTUALLY block trapped vehicles behind them until emptied & vanished!
     garages = []
     garage_obbs = []
     garage_trigger_idx = {}
-    if want_garages > 0:
+    g_depth = int(want_garage_depth) if want_garage_depth is not None else (3 if order_num >= 11 else 2)
+    g_depth = max(1, min(10, g_depth))
+
+    def _make_garage_queue(gid, depth):
+        return [
+            {
+                "id": f"{gid}_{chr(97 + qi)}" if qi < 26 else f"{gid}_q{qi}",
+                "kind": "car",
+                "color": "blue",
+            }
+            for qi in range(depth)
+        ]
+
+    if want_wide_tunnel:
+        try:
+            veh_obbs = [make_obb(v["cx"], v["cy"], v["angle"], v["kind"]) for v in vehicles]
+            wide_depth = min(g_depth, 4)
+            placed_wide = False
+            for n_lanes in (4, 3):
+                if placed_wide:
+                    break
+                # First try scanning clean top-row downward lanes (empty or single aligned 90° trigger)
+                for gy in (0.62, 0.88, 1.15):
+                    if placed_wide:
+                        break
+                    dx = 0.98 if shape_style == "twin_garage_wall" else 1.02
+                    total_span = (n_lanes - 1) * dx
+                    # Prefer centered top-row placement, scanning outward
+                    x_cands = []
+                    x_start = 0.60
+                    while x_start + total_span <= w - 0.60:
+                        x_cands.append(x_start)
+                        x_start += 0.25
+                    x_cands.sort(key=lambda xs: abs((xs + total_span * 0.5) - w * 0.5))
+                    for xs in x_cands:
+                        cand_group = []
+                        cand_obbs = []
+                        cand_trigs = []
+                        ok = True
+                        for li in range(n_lanes):
+                            gx = xs + li * dx
+                            g_obb = make_garage_obb(gx, gy, 90)
+                            if any(obb_overlap(g_obb, o, margin=-0.02) for o in veh_obbs):
+                                ok = False
+                                break
+                            sx, sy = freeform_garage_spawn_center(gx, gy, 90, "car")
+                            s_obb = make_obb(sx, sy, 90, "car")
+                            if not obb_in_bounds(s_obb, w, h, pad=0.45):
+                                ok = False
+                                break
+                            blockers = [oi for oi, o in enumerate(veh_obbs) if obb_overlap(s_obb, o, margin=-0.08)]
+                            if len(blockers) > 1:
+                                ok = False
+                                break
+                            trig_i = -1
+                            if len(blockers) == 1:
+                                bi = blockers[0]
+                                diff_ang = ((int(vehicles[bi]["angle"]) - 90 + 540) % 360) - 180
+                                if abs(diff_ang) > 2:
+                                    ok = False
+                                    break
+                                trig_i = bi
+                            gid = f"g{len(garages) + li + 1}"
+                            cand_group.append({
+                                "id": gid,
+                                "x": max(0, min(w - 1, int(round(gx - 0.5)))),
+                                "y": max(0, min(h - 1, int(round(gy - 0.5)))),
+                                "exitDirection": "S",
+                                "pose": {
+                                    "xMilli": int(round(gx * 1000)),
+                                    "yMilli": int(round(gy * 1000)),
+                                    "angleDeg": 90,
+                                },
+                                "queue": _make_garage_queue(gid, wide_depth),
+                                "wideGroup": "mega_1",
+                                "_trigger_idx": trig_i,
+                            })
+                            cand_obbs.append(g_obb)
+                            cand_trigs.append(trig_i)
+                        if not ok:
+                            continue
+                        if peel_order_with_disappearing_garages(vehicles, garages + cand_group, w, h) is None:
+                            # On twin_garage_wall, orient vertical columns under the tunnel downward (90°)
+                            # so spawned cars never deadlock head-on against an upward-facing column!
+                            if shape_style == "twin_garage_wall":
+                                x_lo = xs - 0.55
+                                x_hi = xs + total_span + 0.55
+                                saved_angs = []
+                                for vi, vv in enumerate(vehicles):
+                                    if x_lo <= vv["cx"] <= x_hi and vv["cy"] > gy and (int(vv["angle"]) % 360) == 270:
+                                        saved_angs.append((vi, vv["angle"]))
+                                        vv["angle"] = 90
+                                if saved_angs and peel_order_with_disappearing_garages(vehicles, garages + cand_group, w, h) is not None:
+                                    veh_obbs = [make_obb(v["cx"], v["cy"], v["angle"], v["kind"]) for v in vehicles]
+                                else:
+                                    for vi, oa in saved_angs:
+                                        vehicles[vi]["angle"] = oa
+                                    continue
+                            else:
+                                continue
+                        for cg, go, ti in zip(cand_group, cand_obbs, cand_trigs):
+                            garages.append(cg)
+                            garage_obbs.append(go)
+                            if ti >= 0:
+                                garage_trigger_idx[ti] = len(garages) - 1
+                        placed_wide = True
+                        break
+        except Exception:
+            pass
+
+    if want_garages > len(garages):
+        # On non-wide twin_garage_wall, prefer the two top-strip horizontal triggers pointing outward
+        # so back-to-back twin garages anchor cleanly at the center!
+        if shape_style == "twin_garage_wall" and not want_wide_tunnel:
+            saved_top = []
+            for vi, vv in enumerate(vehicles):
+                if vv["cy"] <= 1.8 and (int(vv["angle"]) % 180) == 0:
+                    want_ang = 180 if vv["cx"] < w * 0.5 else 0
+                    if (int(vv["angle"]) % 360) != want_ang:
+                        saved_top.append((vi, vv["angle"]))
+                        vv["angle"] = want_ang
+            if saved_top and peel_order(vehicles) is None:
+                for vi, oa in saved_top:
+                    vehicles[vi]["angle"] = oa
         initial_order = peel_order(vehicles)
         assert initial_order is not None
         veh_obbs = [make_obb(v["cx"], v["cy"], v["angle"], v["kind"]) for v in vehicles]
-        g_depth = 3 if order_num >= 11 else 2
 
         # Score candidate garage placements: strongly prefer positions that actively block 1+ vehicles!
         scored_cands = []
@@ -1283,7 +2035,9 @@ def generate_shaped_level(cfg):
                 continue
             # Count how many vehicles are physically blocked by this garage until it vanishes!
             blocks_count = sum(1 for o_i, vo in enumerate(veh_obbs) if o_i != v_idx and swept_hit(vo, g_obb) is not None)
-            scored_cands.append((blocks_count, -pos_rank, v_idx, gx, gy, g_obb))
+            # On twin_garage_wall (non-wide), prefer top-strip horizontal back-to-back garages!
+            twin_bonus = 100 if (shape_style == "twin_garage_wall" and not want_wide_tunnel and gy <= 2.1 and (int(v["angle"]) % 180) == 0) else 0
+            scored_cands.append((twin_bonus + blocks_count, -pos_rank, v_idx, gx, gy, g_obb))
 
         scored_cands.sort(key=lambda t: (-t[0], -t[1]))
 
@@ -1309,10 +2063,7 @@ def generate_shaped_level(cfg):
                     "yMilli": int(round(gy * 1000)),
                     "angleDeg": int(v["angle"]) % 360,
                 },
-                "queue": [
-                    {"id": f"{gid}_{chr(97 + qi)}", "kind": "car", "color": "blue"}
-                    for qi in range(g_depth)
-                ],
+                "queue": _make_garage_queue(gid, g_depth),
                 "_trigger_idx": v_idx,
             }
             # Verify full disappearing-garage peelability!
@@ -1388,7 +2139,7 @@ def generate_shaped_level(cfg):
                 prior_amb_count=len(ambulance_indices),
                 union_prereqs=amb_all_prereqs,
             )
-            v["ambulanceCountdown"] = cd + (2 if order_num >= 11 else 0)
+            v["ambulanceCountdown"] = cd + (0 if order_num >= 31 else (1 if order_num >= 21 else 2))
             v["_amb_dag_orders"] = dag_orders
             ambulance_indices.add(v_idx)
             amb_all_prereqs.add(v_idx)
@@ -1409,9 +2160,11 @@ def generate_shaped_level(cfg):
     open_start_bays = bay_count - len(want_boulders)
     opening_targets = []
     opening_fillers = []
+    opening_target_set = set()
     opening_blockers = set()
-    if order_num >= 11 and len(palette) >= 6:
-        n_open_cols = 3 if (len(palette) >= 7 and cfg["loop_cap"] >= 120) else 2
+    outer_colors = palette[2:] if len(palette) > 2 else list(palette)
+    if order_num >= 3 and len(palette) >= 6:
+        n_open_cols = 2
         opening_colors = palette[:n_open_cols]
         outer_colors = palette[n_open_cols:]
         depth0 = {vi for vi in range(len(vehicles)) if len(direct_blockers[vi]) == 0}
@@ -1494,7 +2247,7 @@ def generate_shaped_level(cfg):
                 v["color"] = outer_colors[idx % len(outer_colors)]
             else:
                 v["color"] = outer_colors[(idx + rng.randint(0, 1)) % len(outer_colors)]
-    elif 7 <= order_num <= 10 and len(palette) >= 6:
+    elif False and 7 <= order_num <= 10 and len(palette) >= 6:
         # Gentle 1-car non-matching dig intro on Lv 7-10 so Lv 11 feels natural rather than sudden!
         opening_colors = palette[:1]
         outer_colors = palette[1:]
@@ -1529,6 +2282,75 @@ def generate_shaped_level(cfg):
                 v["color"] = "medic"
             else:
                 v["color"] = palette[(idx + rng.randint(0, 1)) % len(palette)]
+
+    # 4a. On `same_color_core`, paint the central stacked horizontal vehicles the SAME non-opening color!
+    same_color_core_vidxs = set()
+    if shape_style == "same_color_core" and outer_colors:
+        core_color = outer_colors[0]
+        for v_idx, v in enumerate(vehicles):
+            if (
+                v["kind"] in ("car", "van", "bus", "coach")
+                and v_idx not in opening_target_set
+                and abs(v["cx"] - w * 0.5) <= 0.8
+                and (int(v["angle"]) % 180) <= 5
+                and abs(v["cy"] - h * 0.5) <= 2.8
+            ):
+                v["color"] = core_color
+                same_color_core_vidxs.add(v_idx)
+
+    # 4b. Assign Utility Vehicles (`bulldozer` when boulders exist, `fireTruck` when fog/ice exist).
+    # CRITICAL: Utility vehicles have cap == 0 -> never added to passengerRuns, never mystery/frozen/chained/ambulance!
+    utility_vidxs = set()
+    try:
+        if want_bulldozers > 0 and want_boulders:
+            bd_cands = [
+                (pos, v_idx)
+                for pos, v_idx in enumerate(order)
+                if vehicles[v_idx]["kind"] == "car"
+                and v_idx not in opening_target_set
+                and v_idx not in opening_blockers
+                and v_idx not in ambulance_indices
+                and v_idx not in amb_all_prereqs
+                and v_idx not in garage_trigger_idx
+                and v_idx not in same_color_core_vidxs
+            ]
+            # Prefer early-to-mid cars so players can actually smash a boulder bay!
+            early_bd = [c for c in bd_cands if 1 <= c[0] <= max(8, int(len(order) * 0.55))]
+            bd_pool = early_bd + [c for c in bd_cands if c not in early_bd]
+            placed_bd = 0
+            for _, v_idx in bd_pool:
+                if placed_bd >= want_bulldozers:
+                    break
+                vehicles[v_idx]["kind"] = "bulldozer"
+                vehicles[v_idx]["color"] = "yellow"
+                utility_vidxs.add(v_idx)
+                placed_bd += 1
+
+        if want_fire_trucks > 0 and (want_fog_count > 0 or want_frozen > 0):
+            ft_cands = [
+                (pos, v_idx)
+                for pos, v_idx in enumerate(order)
+                if vehicles[v_idx]["kind"] == "bus"
+                and v_idx not in opening_target_set
+                and v_idx not in opening_blockers
+                and v_idx not in ambulance_indices
+                and v_idx not in amb_all_prereqs
+                and v_idx not in garage_trigger_idx
+                and v_idx not in utility_vidxs
+                and v_idx not in same_color_core_vidxs
+            ]
+            early_ft = [c for c in ft_cands if 1 <= c[0] <= max(10, int(len(order) * 0.55))]
+            ft_pool = early_ft + [c for c in ft_cands if c not in early_ft]
+            placed_ft = 0
+            for _, v_idx in ft_pool:
+                if placed_ft >= want_fire_trucks:
+                    break
+                vehicles[v_idx]["kind"] = "fireTruck"
+                vehicles[v_idx]["color"] = "red"
+                utility_vidxs.add(v_idx)
+                placed_ft += 1
+    except Exception:
+        pass
 
     for gi, g in enumerate(garages):
         for qi, spec in enumerate(g["queue"]):
@@ -1581,6 +2403,241 @@ def generate_shaped_level(cfg):
             frozen_vidxs.add(v_idx)
             chosen_frozen.append((v_idx, dep))
 
+    # 5b. Assign Bidirectional (`↻` dual-exit) vehicles (`0.0..0.35` fraction).
+    # Excludes utility/ambulance/limo/garage_trigger/opening targets so Turn-1 lock stays intact!
+    try:
+        if want_bidir_frac > 0.0:
+            eff_frac = min(0.35, want_bidir_frac + (0.05 if shape_style in ("staggered_weave", "radial_swirl") else 0.0))
+            bidir_cands = [
+                v_idx for v_idx in order
+                if vehicles[v_idx]["kind"] in ("car", "van", "bus", "coach")
+                and v_idx not in opening_target_set
+                and v_idx not in opening_blockers
+                and v_idx not in ambulance_indices
+                and v_idx not in utility_vidxs
+                and v_idx not in garage_trigger_idx
+                and v_idx not in frozen_vidxs
+            ]
+            target_bidir = max(1, int(round(len(bidir_cands) * eff_frac)))
+            # Prioritize top brick walls or staggered/swirl silhouettes
+            rng.shuffle(bidir_cands)
+            bidir_cands.sort(
+                key=lambda i: 0 if (shape_style in ("staggered_weave", "radial_swirl") or vehicles[i]["cy"] <= 3.5) else 1
+            )
+            for v_idx in bidir_cands[:target_bidir]:
+                vehicles[v_idx]["bidirectional"] = True
+    except Exception:
+        pass
+
+    # 5c. Place Pull-Pins (`0..2`) in clear outer/mid gaps with unobstructed exit rays!
+    pull_pins = []
+    try:
+        if want_pull_pins > 0:
+            veh_obbs = [make_obb(v["cx"], v["cy"], v["angle"], v["kind"]) for v in vehicles]
+            gar_spawn_obbs = []
+            for g in garages:
+                gx = g["pose"]["xMilli"] / 1000.0
+                gy = g["pose"]["yMilli"] / 1000.0
+                gang = g["pose"]["angleDeg"]
+                sx, sy = freeform_garage_spawn_center(gx, gy, gang, "car")
+                gar_spawn_obbs.append(make_obb(sx, sy, gang, "car"))
+            pin_cands = []
+            for length in (2.8, 2.2):
+                hl = length * 0.5
+                # Horizontal pins near left/right edge
+                y_cur = 1.0
+                while y_cur <= h - 1.0:
+                    for cx_pin, ang_pin in (
+                        (hl + 0.15, 180),
+                        (hl + 0.95, 180),
+                        (w - hl - 0.15, 0),
+                        (w - hl - 0.95, 0),
+                    ):
+                        p_obb = make_pin_obb(cx_pin, y_cur, ang_pin, length=length, hw=0.22)
+                        if not obb_in_bounds(p_obb, w, h, pad=0.0):
+                            continue
+                        if any(obb_overlap(p_obb, vo, margin=-0.06) for vo in veh_obbs):
+                            continue
+                        if any(obb_overlap(p_obb, go, margin=-0.08) for go in garage_obbs):
+                            continue
+                        if any(obb_overlap(p_obb, so, margin=-0.06) for so in gar_spawn_obbs):
+                            continue
+                        if any(swept_hit(p_obb, vo) is not None for vo in veh_obbs):
+                            continue
+                        if any(swept_hit(p_obb, go) is not None for go in garage_obbs):
+                            continue
+                        blocks_v = sum(1 for vo in veh_obbs if swept_hit(vo, p_obb) is not None)
+                        pin_cands.append((blocks_v, length, cx_pin, y_cur, ang_pin, p_obb))
+                    y_cur += 0.35
+                # Vertical pins near top/bottom edge
+                x_cur = 1.0
+                while x_cur <= w - 1.0:
+                    for cy_pin, ang_pin in (
+                        (hl + 0.15, 270),
+                        (hl + 0.95, 270),
+                        (h - hl - 0.15, 90),
+                        (h - hl - 0.95, 90),
+                    ):
+                        p_obb = make_pin_obb(x_cur, cy_pin, ang_pin, length=length, hw=0.22)
+                        if not obb_in_bounds(p_obb, w, h, pad=0.0):
+                            continue
+                        if any(obb_overlap(p_obb, vo, margin=-0.06) for vo in veh_obbs):
+                            continue
+                        if any(obb_overlap(p_obb, go, margin=-0.08) for go in garage_obbs):
+                            continue
+                        if any(obb_overlap(p_obb, so, margin=-0.06) for so in gar_spawn_obbs):
+                            continue
+                        if any(swept_hit(p_obb, vo) is not None for vo in veh_obbs):
+                            continue
+                        if any(swept_hit(p_obb, go) is not None for go in garage_obbs):
+                            continue
+                        blocks_v = sum(1 for vo in veh_obbs if swept_hit(vo, p_obb) is not None)
+                        pin_cands.append((blocks_v, length, x_cur, cy_pin, ang_pin, p_obb))
+                    x_cur += 0.35
+                if len(pin_cands) >= want_pull_pins * 2:
+                    break
+            pin_cands.sort(key=lambda t: (-t[0], -t[1]))
+            placed_pin_obbs = []
+            placed_pin_pts = []
+            for blocks_v, length, px, py, pang, p_obb in pin_cands:
+                if len(pull_pins) >= want_pull_pins:
+                    break
+                if any(math.hypot(px - ox, py - oy) < 3.5 for ox, oy in placed_pin_pts):
+                    continue
+                if any(obb_overlap(p_obb, op, margin=-0.10) for op in placed_pin_obbs):
+                    continue
+                if any(swept_hit(p_obb, op) is not None or swept_hit(op, p_obb) is not None for op in placed_pin_obbs):
+                    continue
+                placed_pin_obbs.append(p_obb)
+                placed_pin_pts.append((px, py))
+                pull_pins.append({
+                    "id": f"pin_{len(pull_pins) + 1}",
+                    "pose": {
+                        "xMilli": int(round(px * 1000)),
+                        "yMilli": int(round(py * 1000)),
+                        "angleDeg": int(pang) % 360,
+                    },
+                    "lengthMilli": int(round(length * 1000)),
+                })
+    except Exception:
+        pull_pins = []
+
+    # 5d. Place 2-Layer Underground Lift Platforms (`0..2`)!
+    # Pick compact spatial clusters of 3-4 adjacent vehicles (early/mid in peel order), copy their
+    # exact vacated slots into `hiddenVehicles` with unique IDs `lift{k}_v{j}` and non-opening colors.
+    lift_platforms = []
+    lift_top_vidxs = set()
+    lift_hidden_groups = []  # list of (set_of_top_vidxs, [hidden_vehicle_dicts])
+    try:
+        if want_lifts > 0 and len(order) >= 16:
+            veh_obbs = [make_obb(v["cx"], v["cy"], v["angle"], v["kind"]) for v in vehicles]
+            gar_spawn_obbs = []
+            for g in garages:
+                gx = g["pose"]["xMilli"] / 1000.0
+                gy = g["pose"]["yMilli"] / 1000.0
+                gang = g["pose"]["angleDeg"]
+                sx, sy = freeform_garage_spawn_center(gx, gy, gang, "car")
+                gar_spawn_obbs.append(make_obb(sx, sy, gang, "car"))
+
+            def _obb_corners(obb):
+                cx, cy, fx, fy, rx, ry, hl, hw = obb
+                return [
+                    (cx + sf * fx * hl + sr * rx * hw, cy + sf * fy * hl + sr * ry * hw)
+                    for sf in (-1, 1)
+                    for sr in (-1, 1)
+                ]
+
+            def _lift_eligible(vi):
+                v = vehicles[vi]
+                if v["kind"] not in ("car", "van", "bus"):
+                    return False
+                if (
+                    vi in lift_top_vidxs
+                    or vi in opening_target_set
+                    or vi in opening_blockers
+                    or vi in ambulance_indices
+                    or vi in utility_vidxs
+                    or vi in garage_trigger_idx
+                    or vi in frozen_vidxs
+                ):
+                    return False
+                vo = veh_obbs[vi]
+                if not obb_in_bounds(vo, w, h, pad=0.0):
+                    return False
+                if any(obb_overlap(vo, go, margin=-0.08) for go in garage_obbs):
+                    return False
+                if any(obb_overlap(vo, so, margin=-0.08) for so in gar_spawn_obbs):
+                    return False
+                # Prevent head-on cycle with a garage-spawned vehicle when the lift rises
+                if any(swept_hit(vo, so) is not None and swept_hit(so, vo) is not None for so in gar_spawn_obbs):
+                    return False
+                return True
+
+            early_limit = max(12, int(len(order) * 0.68))
+            seed_pool = [vi for vi in order[:early_limit] if _lift_eligible(vi)]
+            placed_lift_boxes = []
+            lift_color_pool = outer_colors if outer_colors else palette
+            for seed_vi in seed_pool:
+                if len(lift_platforms) >= want_lifts:
+                    break
+                if not _lift_eligible(seed_vi):
+                    continue
+                sv = vehicles[seed_vi]
+                neighbors = [
+                    vi for vi in seed_pool
+                    if vi != seed_vi
+                    and _lift_eligible(vi)
+                    and math.hypot(vehicles[vi]["cx"] - sv["cx"], vehicles[vi]["cy"] - sv["cy"]) <= 2.65
+                    and abs(pos_by_vidx[vi] - pos_by_vidx[seed_vi]) <= 12
+                ]
+                neighbors.sort(key=lambda vi: (abs(pos_by_vidx[vi] - pos_by_vidx[seed_vi]), math.hypot(vehicles[vi]["cx"] - sv["cx"], vehicles[vi]["cy"] - sv["cy"])))
+                if len(neighbors) < 2:
+                    continue
+                cluster = [seed_vi] + neighbors[:3]  # 3-4 vehicles
+                cluster.sort(key=lambda vi: pos_by_vidx[vi])
+                all_pts = [pt for vi in cluster for pt in _obb_corners(veh_obbs[vi])]
+                min_x = max(0.0, min(p[0] for p in all_pts) - 0.12)
+                min_y = max(0.0, min(p[1] for p in all_pts) - 0.12)
+                max_x = min(float(w), max(p[0] for p in all_pts) + 0.12)
+                max_y = min(float(h), max(p[1] for p in all_pts) + 0.12)
+                if any(not (max_x <= bx0 or bx1 <= min_x or max_y <= by0 or by1 <= min_y) for bx0, by0, bx1, by1 in placed_lift_boxes):
+                    continue
+                lift_k = len(lift_platforms) + 1
+                hidden_vehs = []
+                for j, vi in enumerate(cluster, start=1):
+                    tv = vehicles[vi]
+                    h_color = lift_color_pool[(lift_k * 3 + j) % len(lift_color_pool)]
+                    hidden_vehs.append({
+                        "id": f"lift{lift_k}_v{j}",
+                        "kind": tv["kind"],
+                        "color": h_color,
+                        "x": max(0, min(w - 1, int(round(tv["cx"] - 0.5)))),
+                        "y": max(0, min(h - 1, int(round(tv["cy"] - 0.5)))),
+                        "direction": angle_to_dir(tv["angle"]),
+                        "pose": {
+                            "xMilli": int(round(tv["cx"] * 1000)),
+                            "yMilli": int(round(tv["cy"] * 1000)),
+                            "angleDeg": int(tv["angle"]) % 360,
+                        },
+                        "mystery": False,
+                    })
+                lift_platforms.append({
+                    "id": f"lift_{lift_k}",
+                    "xMilli": int(round((min_x + max_x) * 500)),
+                    "yMilli": int(round((min_y + max_y) * 500)),
+                    "widthMilli": int(round((max_x - min_x) * 1000)),
+                    "heightMilli": int(round((max_y - min_y) * 1000)),
+                    "topVehicleIds": [vehicles[vi]["id"] for vi in cluster],
+                    "hiddenVehicles": hidden_vehs,
+                })
+                lift_top_vidxs.update(cluster)
+                lift_hidden_groups.append((set(cluster), hidden_vehs))
+                placed_lift_boxes.append((min_x, min_y, max_x, max_y))
+    except Exception:
+        lift_platforms = []
+        lift_top_vidxs = set()
+        lift_hidden_groups = []
+
     # 6. Build strategic brain-teaser passenger stream!
     # Start from legal peel order (preserving garage-spawn order), then apply:
     # (a) Controlled Layer-Inversion swaps on Lv 11+ (putting deeper buried vehicle colors AHEAD of
@@ -1592,23 +2649,31 @@ def generate_shaped_level(cfg):
         if ev[0] == "veh":
             v_idx = ev[1]
             v = vehicles[v_idx]
+            cap_v = OBB_DIMS[v["kind"]][3]
+            if cap_v <= 0:
+                continue
             raw_entries.append({
                 "color": v["color"],
-                "cap": OBB_DIMS[v["kind"]][3],
+                "cap": cap_v,
                 "kind": v["kind"],
                 "is_amb_path": v_idx in amb_all_prereqs,
                 "is_frozen": v_idx in frozen_vidxs,
+                "is_lift": v_idx in lift_top_vidxs,
                 "v_idx": v_idx,
             })
         else:
             _, gi, qi = ev
             spec = garages[gi]["queue"][qi]
+            cap_s = OBB_DIMS[spec["kind"]][3]
+            if cap_s <= 0:
+                continue
             raw_entries.append({
                 "color": spec["color"],
-                "cap": OBB_DIMS[spec["kind"]][3],
+                "cap": cap_s,
                 "kind": spec["kind"],
                 "is_amb_path": False,
                 "is_frozen": False,
+                "is_lift": False,
                 "v_idx": -1,
             })
 
@@ -1628,8 +2693,12 @@ def generate_shaped_level(cfg):
             key=lambda e: e["cap"],
         )
         other_items = [e for e in rest_items if e["v_idx"] not in opening_blockers]
-        if order_num >= 11:
-            # Put opening blockers right behind the opening lock so once you dig 1-2 targets, blockers clear!
+        if order_num >= 6:
+            # Push opening blockers behind 2 deeper entries so players must dig further before freeing them!
+            head_other = other_items[:2]
+            tail_other = other_items[2:]
+            raw_entries = ot_items + head_other + ob_items + tail_other
+        elif order_num >= 3:
             raw_entries = ot_items + ob_items + other_items
         else:
             head_other = other_items[:2]
@@ -1637,7 +2706,7 @@ def generate_shaped_level(cfg):
             raw_entries = ot_items + head_other + ob_items + tail_other
 
     # Promote Emergency Ambulance `medic` passenger squads to their exact rescue turn window!
-    opening_prefix_len = len(all_opening_list) if order_num >= 11 else 0
+    opening_prefix_len = len(all_opening_list) if order_num >= 3 else 0
     if ambulance_indices:
         med_items = [e for e in raw_entries if e["kind"] == "ambulance"]
         non_med = [e for e in raw_entries if e["kind"] != "ambulance"]
@@ -1645,8 +2714,8 @@ def generate_shaped_level(cfg):
         for m_idx, m_entry in enumerate(med_items):
             cd = vehicles[m_entry["v_idx"]].get("ambulanceCountdown", 6)
             # Keep medic safely inside opening prefix on Lv 11+ (matching med_early_reserve so opening == loop_cap!)
-            min_pos = max(len(opening_targets), 2) if order_num >= 11 else 1
-            max_pos = opening_prefix_len if order_num >= 11 else len(non_med)
+            min_pos = max(len(opening_targets), 2) if order_num >= 3 else 1
+            max_pos = opening_prefix_len if order_num >= 3 else len(non_med)
             insert_pos = min(len(non_med), max_pos, max(min_pos, min(cd - 1, 3 + m_idx * 4)))
             non_med.insert(insert_pos, m_entry)
             if insert_pos <= opening_prefix_len:
@@ -1661,7 +2730,7 @@ def generate_shaped_level(cfg):
     # passengers PAST `loopCapacity` (+6..+9 positions deeper in the feeder!) while ensuring at
     # most `open_bays - 1` blockers are held in bays simultaneously — 100% mathematically solvable
     # while genuinely forcing players to park blockers in bays (`peak bays >= 2..3`) to dig out colors!
-    if order_num >= 11:
+    if order_num >= 3:
         delayed_slots = []  # (emit_pos, orig_idx, entry)
         window_i = max(opening_prefix_len, 2 if (has_boulder and (want_ambulances > 0 or want_frozen > 0)) else 0)
         # Keep any pre-window entries in order
@@ -1669,22 +2738,27 @@ def generate_shaped_level(cfg):
             delayed_slots.append((pre, pre, raw_entries[pre]))
 
         n_raw = len(raw_entries)
+        loop_scale = 1.0 if cfg["loop_cap"] <= 80 else (1.45 if cfg["loop_cap"] <= 112 else 1.75)
         while window_i < n_raw:
             # Current open bays (boulders clear as departures accumulate)
-            eff_bays = open_start_bays if (has_boulder and window_i < 10) else bay_count
-            # Hold 1 blocker on 2-open-bay boulder start, 1..2 on 3-bay, 2 on 4-bay, 2..3 on 5-bay!
+            eff_bays = open_start_bays if (has_boulder and window_i < 12) else bay_count
             if eff_bays <= 2:
                 hold_k = 1
             elif eff_bays == 3:
-                hold_k = 2 if (order_num >= 14 and window_i >= 4) else 1
+                if order_num <= 6:
+                    hold_k = 1
+                elif order_num <= 10:
+                    hold_k = 2 if window_i >= 8 else 1
+                else:
+                    hold_k = 2
             elif eff_bays == 4:
-                hold_k = 2
+                hold_k = 3 if (order_num >= 21 and window_i >= 6) else 2
             else:
-                hold_k = 3 if window_i >= 8 else 2
+                hold_k = 4 if (order_num >= 21 and window_i >= 8) else 3
 
-            # Each cycle: `hold_k` blockers get pushed behind `flush_k` departing vehicles so the
-            # flush vehicles clear ~64-88 pax and pull the held blockers' colors off the feeder!
-            flush_k = 5 if eff_bays <= 3 else 6
+            # Push held blockers genuinely past the dense 104-136 passenger activeLoop!
+            base_flush = 5 if order_num <= 10 else (6 if order_num <= 20 else 7)
+            flush_k = int(round(base_flush * loop_scale))
             cycle_len = hold_k + flush_k
             end_i = min(n_raw, window_i + cycle_len)
             cycle = raw_entries[window_i:end_i]
@@ -1692,19 +2766,30 @@ def generate_shaped_level(cfg):
             if len(cycle) >= hold_k + 3:
                 held = []
                 flushed = []
+                delayable_kinds = ("car", "van", "bus") if order_num >= 16 else ("car", "van")
                 for offset, item in enumerate(cycle):
                     can_delay = (
                         len(held) < hold_k
-                        and offset < hold_k + 1
+                        and offset < hold_k + 2
                         and not item["is_amb_path"]
                         and not item["is_frozen"]
+                        and not item.get("is_lift", False)
                         and item["v_idx"] not in opening_blockers
-                        and item["kind"] in ("car", "van")
+                        and item["kind"] in delayable_kinds
                     )
                     if can_delay:
                         held.append((window_i + offset, item))
                     else:
                         flushed.append((window_i + offset, item))
+                # Monochromatic wave compression (Lv 21+): group flushed items by color in first-seen
+                # order so the loop shows bold 24-56 rider waves (2-4 visible colors) instead of sprinkles!
+                if order_num >= 21 and len(flushed) >= 4:
+                    seen_cols = []
+                    for _, it in flushed:
+                        if it["color"] not in seen_cols:
+                            seen_cols.append(it["color"])
+                    col_rank = {c: idx_c for idx_c, c in enumerate(seen_cols)}
+                    flushed.sort(key=lambda pair: (col_rank[pair[1]["color"]], pair[0]))
                 # Emit the flush vehicles FIRST (on activeLoop), then the held blockers AFTER them!
                 emit_cursor = window_i
                 for orig_idx, item in flushed:
@@ -1721,6 +2806,29 @@ def generate_shaped_level(cfg):
 
         delayed_slots.sort(key=lambda t: (t[0], t[1]))
         raw_entries = [t[2] for t in delayed_slots]
+
+    # Insert lift hiddenVehicles' passenger entries strictly AFTER the last top vehicle of each lift peels!
+    if lift_hidden_groups:
+        for top_set, hidden_vehs in lift_hidden_groups:
+            last_top_idx = opening_prefix_len - 1
+            for ri, re_item in enumerate(raw_entries):
+                if re_item["v_idx"] in top_set and ri > last_top_idx:
+                    last_top_idx = ri
+            insert_at = max(opening_prefix_len, last_top_idx + 1)
+            for hv in hidden_vehs:
+                hv_cap = OBB_DIMS[hv["kind"]][3]
+                if hv_cap <= 0:
+                    continue
+                raw_entries.insert(insert_at, {
+                    "color": hv["color"],
+                    "cap": hv_cap,
+                    "kind": hv["kind"],
+                    "is_amb_path": False,
+                    "is_frozen": False,
+                    "is_lift": True,
+                    "v_idx": -2,
+                })
+                insert_at += 1
 
         # Color-separation polish: make sure held blockers don't accidentally share colors with the
         # first 3 flush vehicles right in front of them (otherwise they'd sneak onto activeLoop early!)
@@ -1743,22 +2851,25 @@ def generate_shaped_level(cfg):
         in_opening_lock = step_idx < opening_prefix_len or entry["v_idx"] in opening_blockers
         can_hold = step_idx >= next_big_hold_allowed and not entry["is_amb_path"] and entry["v_idx"] not in opening_blockers
         if not in_opening_lock and is_vip and cap == 24 and (can_hold or not has_boulder) and step_idx < n_raw - 3:
-            # Split 24-seat VIP Limo Suit Guys across 2 waves (12 + 12) so Limos exert real bay pressure!
-            d1 = min(n_raw - 1, step_idx + 6)
+            d1 = min(n_raw - 1, step_idx + (10 if order_num >= 21 else 7))
             staged.append((step_idx, tie, color, 12)); tie += 1
             staged.append((d1, tie, color, 12)); tie += 1
-        elif not in_opening_lock and not is_medic and cap == 40 and (can_hold or (order_num >= 11 and not has_boulder)) and step_idx < n_raw - 4:
-            d1 = min(n_raw - 2, step_idx + 5)
-            d2 = min(n_raw - 1, step_idx + 10)
+        elif not in_opening_lock and not is_medic and cap == 40 and (can_hold or (order_num >= 6 and not has_boulder)) and step_idx < n_raw - 4:
+            d1 = min(n_raw - 2, step_idx + (10 if order_num >= 21 else 8))
+            d2 = min(n_raw - 1, step_idx + (18 if order_num >= 21 else 14))
             staged.append((step_idx, tie, color, 16)); tie += 1
             staged.append((d1, tie, color, 12)); tie += 1
             staged.append((d2, tie, color, 12)); tie += 1
-            next_big_hold_allowed = max(next_big_hold_allowed, step_idx + 4)
+            next_big_hold_allowed = max(next_big_hold_allowed, step_idx + (2 if order_num >= 21 else 3))
         elif not in_opening_lock and not is_medic and cap == 24 and can_hold and step_idx < n_raw - 3:
-            d1 = min(n_raw - 1, step_idx + 5)
+            d1 = min(n_raw - 1, step_idx + (11 if order_num >= 21 else 8))
             staged.append((step_idx, tie, color, 12)); tie += 1
             staged.append((d1, tie, color, 12)); tie += 1
-            next_big_hold_allowed = step_idx + 3
+            next_big_hold_allowed = step_idx + (1 if order_num >= 21 else 2)
+        elif not in_opening_lock and not is_medic and cap == 16 and can_hold and order_num >= 11 and step_idx % 2 == 1 and step_idx < n_raw - 2:
+            d1 = min(n_raw - 1, step_idx + (9 if order_num >= 21 else 6))
+            staged.append((step_idx, tie, color, 8)); tie += 1
+            staged.append((d1, tie, color, 8)); tie += 1
         else:
             staged.append((step_idx, tie, color, cap)); tie += 1
 
@@ -1768,6 +2879,8 @@ def generate_shaped_level(cfg):
     def compress_runs(entries):
         out = []
         for color, cap in entries:
+            if cap <= 0:
+                continue
             if out and out[-1]["color"] == color:
                 out[-1]["count"] += cap
             else:
@@ -1778,15 +2891,15 @@ def generate_shaped_level(cfg):
     feeder_gates = []
     gated_runs = []
     if want_boom_gates > 0 and len(full_stream) >= 14:
-        split_idx = max(10, int(len(full_stream) * 0.68))
+        split_idx = max(10, int(len(full_stream) * (0.62 if order_num >= 21 else 0.68)))
         main_entries = full_stream[:split_idx]
         gated_entries = full_stream[split_idx:]
         runs = compress_runs(main_entries)
         gated_runs = compress_runs(gated_entries)
         main_pax = sum(r["count"] for r in runs)
-        hi_unlock = max(32, min(main_pax - 24, ((int(main_pax * 0.78)) // 4) * 4))
+        hi_unlock = max(32, min(main_pax - 24, ((int(main_pax * 0.84)) // 4) * 4))
         if want_boom_gates >= 2:
-            lo_unlock = max(24, min(hi_unlock - 24, ((int(main_pax * 0.45)) // 4) * 4))
+            lo_unlock = max(24, min(hi_unlock - 24, ((int(main_pax * 0.52)) // 4) * 4))
             feeder_gates.append({"arm": "left", "unlockAfterBoarded": lo_unlock})
             feeder_gates.append({"arm": "right", "unlockAfterBoarded": hi_unlock})
         else:
@@ -1795,20 +2908,202 @@ def generate_shaped_level(cfg):
     else:
         runs = compress_runs(full_stream)
 
-    # 8. Assign mystery '?' to strictly blocked deeper vehicles (never reveals until 100% unblocked!)
+    # 8. Assign mystery '?' — on Lv 25+ or `mystery_vault`, cluster into a cohesive inner vault
+    #    anchored near the ambulance(s) or board center (inspired by Lv 529) instead of scattering!
     mystery_count = cfg.get("mysteries", 0)
     if mystery_count > 0 and len(order) > 8:
         deep_candidates = [
             v_idx
-            for v_idx in order[len(order) // 4 : -1]
+            for v_idx in order[len(order) // 5 : -1]
             if vehicles[v_idx]["kind"] in ("car", "bus", "van")
             and len(direct_blockers[v_idx]) >= 1
             and not vehicles[v_idx].get("frozenDepartures")
             and v_idx not in garage_trigger_idx
         ]
-        rng.shuffle(deep_candidates)
+        if shape_style == "mystery_vault" or order_num >= 25:
+            if ambulance_indices:
+                ax = sum(vehicles[i]["cx"] for i in ambulance_indices) / len(ambulance_indices)
+                ay = sum(vehicles[i]["cy"] for i in ambulance_indices) / len(ambulance_indices)
+            else:
+                ax, ay = w * 0.5, h * 0.55
+            deep_candidates.sort(
+                key=lambda i: (
+                    math.hypot(vehicles[i]["cx"] - ax, vehicles[i]["cy"] - ay)
+                    - 0.35 * len(direct_blockers[i])
+                )
+            )
+        else:
+            rng.shuffle(deep_candidates)
         for v_idx in deep_candidates[:mystery_count]:
             vehicles[v_idx]["mystery"] = True
+
+    # 8b. Reusable Chained Convoys (`chainGroup`, inspired by Lv 230):
+    #     Link adjacent pairs of different-color, non-frozen, non-ambulance, non-limo vehicles
+    #     whose prerequisites do not cross-block (so both launch together into 2 bays!).
+    want_chains = cfg.get("chains", 0)
+    used_chain = set()
+    if want_chains > 0 and bay_count >= 3:
+        chain_k = 0
+        cands = [
+            i for i in order
+            if vehicles[i]["kind"] in ("car", "van", "bus")
+            and not vehicles[i].get("frozenDepartures")
+            and i not in ambulance_indices
+            and i not in opening_blockers
+            and i not in garage_trigger_idx
+            and i not in lift_top_vidxs
+        ]
+        for a in cands:
+            if chain_k >= want_chains:
+                break
+            if a in used_chain:
+                continue
+            va = vehicles[a]
+            best_b = None
+            best_score = 999.0
+            for b in cands:
+                if b <= a or b in used_chain:
+                    continue
+                if a in prereqs[b] or b in prereqs[a]:
+                    continue
+                vb = vehicles[b]
+                if va["color"] == vb["color"]:
+                    continue
+                dist = math.hypot(va["cx"] - vb["cx"], va["cy"] - vb["cy"])
+                if dist <= 1.95 and dist < best_score:
+                    # Prefer pairs near each other in peel order so linking them rarely deadlocks
+                    if abs(pos_by_vidx[a] - pos_by_vidx[b]) <= 8:
+                        best_score = dist
+                        best_b = b
+            if best_b is not None:
+                # Verify adding this chained pair introduces NO transitive dependency cycle across groups!
+                # Collapse each chained pair into a single super-node and check DAG via Kahn's algorithm.
+                test_pairs = [(a, best_b)]
+                group_map = {}
+                for vi, vv in enumerate(vehicles):
+                    cg = vv.get("chainGroup")
+                    if cg:
+                        group_map.setdefault(cg, []).append(vi)
+                group_map["__cand__"] = [a, best_b]
+                rep_of = {vi: vi for vi in range(len(vehicles))}
+                for members in group_map.values():
+                    r0 = members[0]
+                    for m in members:
+                        rep_of[m] = r0
+                nodes = set(rep_of.values())
+                indeg = {nd: 0 for nd in nodes}
+                adj = {nd: set() for nd in nodes}
+                for vi in range(len(vehicles)):
+                    rv = rep_of[vi]
+                    for blk in direct_blockers[vi]:
+                        rb = rep_of[blk]
+                        if rb != rv and rv not in adj[rb]:
+                            adj[rb].add(rv)
+                            indeg[rv] += 1
+                q_kahn = [nd for nd, d in indeg.items() if d == 0]
+                vis_cnt = 0
+                while q_kahn:
+                    cur = q_kahn.pop()
+                    vis_cnt += 1
+                    for nxt in adj[cur]:
+                        indeg[nxt] -= 1
+                        if indeg[nxt] == 0:
+                            q_kahn.append(nxt)
+                if vis_cnt != len(nodes):
+                    continue
+                chain_k += 1
+                gid = f"chain_{chain_k}"
+                vehicles[a]["chainGroup"] = gid
+                vehicles[best_b]["chainGroup"] = gid
+                used_chain.add(a)
+                used_chain.add(best_b)
+
+    # 8c. Assign Fog Cluster (`fogged: true`) — tight spatial cluster of interior non-utility/non-mystery vehicles!
+    try:
+        if want_fog_count > 0:
+            fog_cands = [
+                v_idx for v_idx in order
+                if vehicles[v_idx]["kind"] in ("car", "van", "bus", "coach")
+                and len(direct_blockers[v_idx]) >= 1
+                and not vehicles[v_idx].get("mystery")
+                and not vehicles[v_idx].get("frozenDepartures")
+                and v_idx not in utility_vidxs
+                and v_idx not in ambulance_indices
+                and v_idx not in opening_target_set
+                and v_idx not in opening_blockers
+            ]
+            # Offset fog anchor slightly from mystery vault/center so fog & mystery form distinct zones
+            fx = w * (0.38 if order_num % 2 == 0 else 0.62)
+            fy = h * (0.42 if order_num % 3 == 0 else 0.56)
+            fog_cands.sort(key=lambda i: math.hypot(vehicles[i]["cx"] - fx, vehicles[i]["cy"] - fy))
+            for v_idx in fog_cands[:want_fog_count]:
+                vehicles[v_idx]["fogged"] = True
+    except Exception:
+        pass
+
+    # 8d. Assign Wheel Clamps (`0..1`) locking 2-3 adjacent central vehicles until `remainingDepartures`!
+    clamps = []
+    try:
+        if want_clamps > 0 and len(order) >= 14:
+            clamped_vidxs = set()
+            clamp_pool = [
+                vi for vi in order
+                if vehicles[vi]["kind"] in ("car", "van", "bus", "coach")
+                and vi not in opening_target_set
+                and vi not in opening_blockers
+                and vi not in utility_vidxs
+                and vi not in ambulance_indices
+                and vi not in amb_all_prereqs
+                and vi not in frozen_vidxs
+                and vi not in garage_trigger_idx
+                and vi not in lift_top_vidxs
+                and vi not in used_chain
+                and pos_by_vidx[vi] >= 6
+            ]
+            # Prefer vehicles near the center, favoring buses/vans
+            clamp_pool.sort(
+                key=lambda i: (
+                    0 if vehicles[i]["kind"] in ("bus", "van") else 1,
+                    math.hypot(vehicles[i]["cx"] - w * 0.5, vehicles[i]["cy"] - h * 0.5),
+                )
+            )
+            for seed_vi in clamp_pool:
+                if len(clamps) >= want_clamps:
+                    break
+                if seed_vi in clamped_vidxs:
+                    continue
+                sv = vehicles[seed_vi]
+                adj = [
+                    vi for vi in clamp_pool
+                    if vi != seed_vi
+                    and vi not in clamped_vidxs
+                    and math.hypot(vehicles[vi]["cx"] - sv["cx"], vehicles[vi]["cy"] - sv["cy"]) <= 2.25
+                ]
+                adj.sort(key=lambda vi: math.hypot(vehicles[vi]["cx"] - sv["cx"], vehicles[vi]["cy"] - sv["cy"]))
+                if not adj:
+                    continue
+                group = [seed_vi] + adj[:2]  # 2-3 adjacent vehicles
+                group_set = set(group)
+                min_pos = min(pos_by_vidx[i] for i in group)
+                safe_earlier = sum(
+                    1 for ep in range(min_pos)
+                    if order[ep] not in group_set
+                    and order[ep] not in clamped_vidxs
+                    and order[ep] not in frozen_vidxs
+                    and order[ep] not in utility_vidxs
+                    and order[ep] not in used_chain
+                    and not (group_set & prereqs[order[ep]])
+                )
+                if safe_earlier >= 6:
+                    rem_deps = min(10, safe_earlier - 2)
+                    clamps.append({
+                        "id": f"clamp_{len(clamps) + 1}",
+                        "targetVehicleIds": [vehicles[i]["id"] for i in group],
+                        "remainingDepartures": rem_deps,
+                    })
+                    clamped_vidxs.update(group)
+    except Exception:
+        clamps = []
 
     max_extra_bays = 7 - bay_count
     blocked_bays = [
@@ -1836,18 +3131,27 @@ def generate_shaped_level(cfg):
             entry["ambulanceCountdown"] = int(v["ambulanceCountdown"])
         if v.get("frozenDepartures"):
             entry["frozenDepartures"] = int(v["frozenDepartures"])
+        if v.get("chainGroup"):
+            entry["chainGroup"] = v["chainGroup"]
+        if v.get("bidirectional"):
+            entry["bidirectional"] = True
+        if v.get("fogged"):
+            entry["fogged"] = True
         out_vehicles.append(entry)
 
     out_garages = []
     for g in garages:
-        out_garages.append({
+        g_entry = {
             "id": g["id"],
             "x": g["x"],
             "y": g["y"],
             "exitDirection": g["exitDirection"],
             "pose": g["pose"],
             "queue": g["queue"],
-        })
+        }
+        if g.get("wideGroup"):
+            g_entry["wideGroup"] = g["wideGroup"]
+        out_garages.append(g_entry)
 
     main_pax = sum(r["count"] for r in runs)
     shape_cap = min(104, cfg["loop_cap"]) if cfg["shape"] == "oval" else cfg["loop_cap"]
@@ -1880,27 +3184,33 @@ def generate_shaped_level(cfg):
             "shuffle": 99,
         },
     }
+    if pull_pins:
+        level["pullPins"] = pull_pins
+    if lift_platforms:
+        level["liftPlatforms"] = lift_platforms
+    if clamps:
+        level["clamps"] = clamps
     return level
 
 
 # Curated dense early-to-mid angled map roster (Lv 3..20, 3 starting bays)
 # Format: (title, lot_style, shape, diff, w, h, colors, buses, coaches, vans, garages, mysteries, boulders, loop_cap, min_veh)
 EARLY_SHAPED_3_20 = {
-    3:  ("Diagonal Weave",      "mixed_diagonal",    "capsule", "easy",   9,  9,  5, 3, 1, 4, 0, 0, [],        128, 24),
-    4:  ("Parquet Crossing",    "tilted_parquet_30", "heart",   "easy",   9,  9,  6, 4, 1, 4, 0, 0, [],        128, 26),
-    5:  ("Heartbeat Slant",     "true_heart",        "arch",    "easy",  10, 10,  6, 4, 1, 4, 0, 3, [],        128, 28),
-    7:  ("Windmill Junction",   "windmill_pinwheel", "kidney",  "easy",  10, 10,  6, 5, 1, 4, 0, 3, [],        128, 30),
-    8:  ("Criss-Cross Plaza",   "diamond_45",        "capsule", "easy",  10, 10,  6, 5, 1, 4, 0, 3, [],        128, 30),
-    10: ("Starlight Express",   "star_pinwheel",     "arch",    "easy",  11, 11,  7, 5, 2, 5, 0, 4, [],        132, 32),
-    11: ("Shuttle Columns",     "twin_columns_cap",  "oval",    "easy",  11, 11,  7, 9, 2, 10, 1, 5, [],       104, 34),
-    12: ("Hourglass Bypass",    "hourglass_bowtie",  "kidney",  "easy",  11, 11,  7, 9, 2, 10, 0, 5, [],       132, 32),
-    13: ("Hexagon Boulevard",   "hex_chevron",       "capsule", "easy",  11, 11,  7, 9, 2, 10, 1, 5, [],       132, 34),
-    14: ("Tilted Valentine",    "tilted_parquet_30", "heart",   "easy",  11, 11,  7, 10, 2, 12, 0, 6, [],      132, 34),
-    16: ("Metro Skew",          "mixed_diagonal",    "oval",    "easy",  11, 11,  7, 10, 2, 12, 1, 6, [],      104, 34),
-    17: ("Crimson Heart",       "true_heart",        "kidney",  "easy",  12, 12,  8, 12, 3, 12, 0, 6, [],      132, 36),
-    18: ("Quarry Windmill",     "windmill_pinwheel", "capsule", "easy",  12, 12,  8, 11, 3, 12, 0, 6, [(2, 6)], 132, 34),
-    19: ("City Starburst",      "star_pinwheel",     "heart",   "easy",  12, 12,  8, 11, 3, 12, 0, 7, [],      132, 34),
-    20: ("Hourglass Master",    "hourglass_bowtie",  "arch",    "easy",  12, 12,  8, 12, 3, 12, 0, 7, [(2, 6)], 132, 36),
+    3:  ("Diagonal Weave",      "mixed_diagonal",    "capsule", "easy",   9,  9,  6, 5, 1, 6, 0, 4, [],        128, 28),
+    4:  ("Parquet Crossing",    "tilted_parquet_30", "heart",   "easy",  10, 10,  7, 6, 1, 6, 0, 4, [],        128, 30),
+    5:  ("Heartbeat Slant",     "true_heart",        "arch",    "easy",  10, 10,  7, 6, 2, 7, 0, 5, [],        128, 32),
+    7:  ("Windmill Junction",   "windmill_pinwheel", "kidney",  "easy",  11, 11,  8, 7, 2, 8, 0, 6, [],        128, 34),
+    8:  ("Criss-Cross Plaza",   "diamond_45",        "capsule", "easy",  11, 11,  8, 8, 2, 7, 0, 6, [(2, 5)],  128, 32),
+    10: ("Starlight Express",   "star_pinwheel",     "arch",    "easy",  11, 11,  8, 8, 3, 9, 0, 7, [],        132, 36),
+    11: ("Shuttle Columns",     "twin_columns_cap",  "oval",    "easy",  11, 11,  8, 11, 3, 12, 1, 8, [(2, 6)],104, 38),
+    12: ("Hourglass Bypass",    "hourglass_bowtie",  "kidney",  "easy",  12, 12,  8, 12, 3, 12, 0, 8, [(2, 6)],132, 36),
+    13: ("Hexagon Boulevard",   "hex_chevron",       "capsule", "easy",  12, 12,  9, 11, 4, 12, 1, 9, [(2, 6)],132, 40),
+    14: ("Tilted Valentine",    "tilted_parquet_30", "heart",   "easy",  12, 12,  8, 13, 3, 14, 0, 9, [(2, 6)],132, 38),
+    16: ("Metro Skew",          "mixed_diagonal",    "oval",    "easy",  12, 12,  9, 13, 4, 14, 1, 10,[(2, 7)],104, 42),
+    17: ("Crimson Heart",       "true_heart",        "kidney",  "easy",  12, 12,  9, 14, 4, 14, 0, 10,[(2, 7)],132, 40),
+    18: ("Quarry Windmill",     "windmill_pinwheel", "capsule", "easy",  12, 12,  9, 13, 4, 14, 0, 10,[(2, 7)],132, 38),
+    19: ("City Starburst",      "star_pinwheel",     "heart",   "easy",  12, 12,  9, 14, 4, 14, 0, 11,[(2, 7)],132, 40),
+    20: ("Hourglass Master",    "hourglass_bowtie",  "arch",    "easy",  13, 13,  9, 15, 5, 15, 0, 12,[(2, 8)],132, 44),
 }
 
 TITLES_21_55 = [
@@ -1920,7 +3230,7 @@ TITLES_21_55 = [
     ("Cupid's Commute", "true_heart"),
     ("Frostbite Avenue", "mixed_diagonal"),
     ("Solar Flare", "star_pinwheel"),
-    ("Parquet Interchange", "tilted_parquet_30"),
+    ("Parquet Interchange", "mystery_vault"),
     ("Prism Diamond", "diamond_45"),
     ("Sweetheart Gridlock", "true_heart"),
     ("Crossing Gate Bypass", "twin_columns_cap"),
@@ -1928,30 +3238,30 @@ TITLES_21_55 = [
     ("Windmill Express", "windmill_pinwheel"),
     # 41..50 (4-Bay Golden Sunset — expert)
     ("Sapphire Cut", "diamond_45"),
-    ("Golden Heart", "true_heart"),
+    ("Golden Heart", "pillar_fortress"),
     ("Downtown Skew", "tilted_parquet_30"),
     ("Galaxy Hub", "star_pinwheel"),
     ("Hexa-Terminal", "hex_chevron"),
-    ("Crown Hourglass", "hourglass_bowtie"),
+    ("Crown Hourglass", "quilt_bastion"),
     ("Pulse Center", "true_heart"),
     ("Apex Columns", "twin_columns_cap"),
     ("Starburst Windmill", "windmill_pinwheel"),
-    ("Four-Bay Finale", "mixed_diagonal"),
+    ("Four-Bay Finale", "mystery_vault"),
     # 51..55 (5-Bay Master Cap Tier!)
     ("Grand Diamond", "diamond_45"),
     ("Royal Heart", "true_heart"),
     ("Supernova Star", "star_pinwheel"),
-    ("Crossroads Citadel", "hourglass_bowtie"),
-    ("Bus Fever Grandmaster", "star_pinwheel"),
+    ("Crossroads Citadel", "pillar_fortress"),
+    ("Bus Fever Grandmaster", "quilt_bastion"),
 ]
 
 # Curated stage-by-stage obstacle schedule (every obstacle genuinely constrains choices!)
-LIMO_LEVELS = {23, 25, 29, 32, 36, 40, 43, 47, 50, 51, 53, 55}
-AMBULANCE_LEVELS = {26, 28, 31, 35, 39, 42, 46, 49, 52, 54, 55}
-GARAGE_LEVELS = {30, 34, 37, 41, 44, 48, 53, 55}
-FROZEN_LEVELS = {33, 36, 39, 40, 43, 45, 47, 49, 51, 54, 55}
-BOOM_GATE_LEVELS = {38, 41, 45, 48, 50, 52, 54, 55}
-BOULDER_LEVELS = {24, 32, 36, 42, 47, 50, 51, 53, 55}
+LIMO_LEVELS = {23, 25, 27, 29, 32, 34, 36, 39, 40, 43, 45, 47, 49, 50, 51, 53, 55}
+AMBULANCE_LEVELS = {26, 28, 30, 31, 33, 35, 37, 39, 41, 42, 44, 46, 48, 49, 51, 52, 54, 55}
+GARAGE_LEVELS = {30, 32, 34, 37, 39, 41, 44, 46, 48, 50, 52, 53, 55}
+FROZEN_LEVELS = {33, 35, 36, 38, 39, 40, 42, 43, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55}
+BOOM_GATE_LEVELS = {38, 40, 41, 43, 45, 46, 48, 49, 50, 51, 52, 53, 54, 55}
+BOULDER_LEVELS = {21, 22, 24, 25, 28, 30, 31, 32, 33, 34, 35, 36, 38, 40, 41, 42, 43, 47, 48, 49, 50, 51, 52, 53, 54, 55}
 
 
 def main():
@@ -1989,6 +3299,7 @@ def main():
             "frozen": 0,
             "boom_gates": 0,
             "boulders": boulders,
+            "chains": 2 if order in (50, 53, 55) else (1 if order in (32, 35, 42, 46, 54) else 0),
             "min_veh": min_veh,
             "seed": 3000 + order * 139,
         }
@@ -2016,42 +3327,42 @@ def main():
         dense_loop_cap = 104 if shape_21_55 == "oval" else (136 if order >= 31 else 132)
         if order <= 28:
             diff = "medium"
-            w, h = 12, 12
-            colors = 7
-            buses = 13
-            mysteries = 6 if order >= 23 else 5
+            w, h = 13, 13 if order >= 25 else 12
+            colors = 8 if order % 2 == 1 else 9
+            buses = 15 + (order % 3)
+            mysteries = 9 if order >= 23 else 8
             loop_cap = dense_loop_cap
-            min_veh = 36
+            min_veh = 40 + (order % 4) * 2
         elif order <= 40:
             diff = "hard"
-            w, h = (13, 13) if order >= 34 else (12, 12)
-            colors = 8
-            buses = 15
-            mysteries = 7
+            w, h = (14, 14) if order >= 36 else (13, 13)
+            colors = 9
+            buses = 17 + (order % 3)
+            mysteries = 11
             loop_cap = dense_loop_cap
-            min_veh = 38 if w == 12 else 42
+            min_veh = (44 if w == 13 else 48) + (order % 3) * 2
         elif order <= 50:
             diff = "expert"
-            w, h = (14, 14) if order >= 45 else (13, 13)
-            colors = 8
-            buses = 17
-            mysteries = 8
+            w, h = 14, 14
+            colors = 9
+            buses = 19 + (order % 3)
+            mysteries = 12
             loop_cap = dense_loop_cap
-            min_veh = 42 if w == 13 else 46
+            min_veh = 48 + (order % 4) * 2
         else:
             diff = "expert"
             w, h = 14, 14
             colors = 9
-            buses = 18
-            mysteries = 9
+            buses = 20 + (order % 3)
+            mysteries = 14
             loop_cap = dense_loop_cap
-            min_veh = 48
+            min_veh = 52 + (order % 3) * 2
 
         limos = 2 if order in (50, 51, 53, 55) else (1 if order in LIMO_LEVELS else 0)
         coaches = (
             0
             if (lot_style == "hex_chevron" and (limos > 0 or order == 30) and order < 50)
-            else (3 if limos > 0 else (4 if order >= 36 else 3))
+            else (5 if limos > 0 else (6 if order >= 36 else 5))
         )
         if order >= 50:
             coaches = max(coaches, int(round(min_veh * 0.20)))
@@ -2062,7 +3373,7 @@ def main():
             garages = 3
         frozen = 0
         if order in FROZEN_LEVELS:
-            frozen = 5 if order >= 49 else (4 if order >= 40 else 3)
+            frozen = 6 if order >= 45 else (5 if order >= 38 else 4)
         boom_gates = 0
         if order in BOOM_GATE_LEVELS:
             boom_gates = 2 if order in (45, 48, 52, 54, 55) else 1
@@ -2071,14 +3382,12 @@ def main():
         boulders = []
         if order in BOULDER_LEVELS:
             if bays == 4:
-                # 2 boulders on a 4-bay apron -> starts with ONLY 2 open bays, unlocking at 6 & 12 departures!
-                boulders = [(2, 6), (3, 12)]
+                boulders = [(2, 8), (3, 16)]
             elif bays == 5:
                 if order == 51:
-                    boulders = [(3, 6), (4, 12)]
+                    boulders = [(3, 8), (4, 16)]
                 else:
-                    # 3 boulders on a 5-bay apron -> starts with ONLY 2 open bays, unlocking at 5, 10 & 15!
-                    boulders = [(2, 5), (3, 10), (4, 15)]
+                    boulders = [(2, 7), (3, 14), (4, 21)]
 
         if order == 23:
             title = "VIP Limo Boulevard"
@@ -2114,6 +3423,7 @@ def main():
             "frozen": frozen,
             "boom_gates": boom_gates,
             "boulders": boulders,
+            "chains": 2 if order in (50, 53, 55) else (1 if order in (32, 35, 42, 46, 54) else 0),
             "min_veh": min_veh,
             "seed": 2100 + order * 137,
         }

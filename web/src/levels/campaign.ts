@@ -51,7 +51,7 @@ export function parseEndlessOrder(levelId: string): number | null {
   const match = /^level-(\d+)$/.exec(levelId.trim());
   if (!match) return null;
   const order = Number(match[1]);
-  return Number.isSafeInteger(order) && order >= 101 ? order : null;
+  return Number.isSafeInteger(order) && order >= 301 ? order : null;
 }
 
 export function registerEndlessLevel(lvl: LevelDefinition): void {

@@ -942,6 +942,8 @@ export class SoundEngine {
       coach: { f0: 158, f1: 355, dur: 0.165 },
       limo: { f0: 228, f1: 500, dur: 0.145 },
       ambulance: { f0: 305, f1: 650, dur: 0.125 },
+      bulldozer: { f0: 150, f1: 310, dur: 0.165 },
+      fireTruck: { f0: 205, f1: 455, dur: 0.155 },
     };
     const p = profile[kind] ?? profile.car;
 

@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
-Wave 3B: 100-Level Solver-Verified Around-the-World Campaign Generator.
+300-Level Solver-Verified Around-the-World Campaign Generator.
 - Preserves Levels 1-55 proven backbone while assigning `regionTheme` and rotating all 10 `trackShape`s (Lv 4-55).
-- Generates Levels 56-100 with a 4-level difficulty rhythm plateaued at Lv 45-55, 42-60 vehicles, 720-1040 passengers.
-- Updates `levels/index.json` with all 100 levels.
+- Generates Levels 56-300 with a 4-level difficulty rhythm (4, 4, 4, 5 bays; Lv 100 & Lv 300 are 5-bay finales),
+  20 reusable silhouettes, 12 colors, and all 9 endgame mechanics.
+- Updates `levels/index.json` with all 300 levels (`level-01.json`..`level-300.json`).
 """
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -32,7 +34,17 @@ ALL_TRACK_SHAPES = [
     "wave",
 ]
 
+ALL_REGIONS = [
+    "east_asia",
+    "south_asia",
+    "middle_east",
+    "africa",
+    "latin_america",
+    "america",
+]
+
 ALL_LOT_STYLES = [
+    # 9 original silhouettes
     "diamond_45",
     "true_heart",
     "mixed_diagonal",
@@ -42,7 +54,49 @@ ALL_LOT_STYLES = [
     "windmill_pinwheel",
     "twin_columns_cap",
     "hourglass_bowtie",
+    # 3 previous multi-zone silhouettes
+    "mystery_vault",
+    "pillar_fortress",
+    "quilt_bastion",
+    # 8 new Bus Traffic Fever-inspired silhouettes
+    "x_cross",
+    "butterfly_spine",
+    "chevron_crown",
+    "same_color_core",
+    "twin_garage_wall",
+    "staggered_weave",
+    "diag_ortho_split",
+    "radial_swirl",
 ]
+
+SHOWCASE_LOT_STYLES = {
+    60: "mystery_vault",
+    64: "pillar_fortress",
+    68: "quilt_bastion",
+    72: "mystery_vault",
+    76: "pillar_fortress",
+    80: "staggered_weave",
+    84: "mystery_vault",
+    88: "pillar_fortress",
+    92: "quilt_bastion",
+    96: "mystery_vault",
+    100: "twin_garage_wall",
+    115: "same_color_core",
+    125: "staggered_weave",
+    135: "x_cross",
+    145: "diag_ortho_split",
+    155: "butterfly_spine",
+    165: "radial_swirl",
+    175: "chevron_crown",
+    195: "twin_garage_wall",
+    200: "x_cross",
+    215: "diag_ortho_split",
+    225: "staggered_weave",
+    235: "same_color_core",
+    250: "twin_garage_wall",
+    275: "butterfly_spine",
+    300: "quilt_bastion",
+}
 
 
 def region_for_order(order: int) -> str:
@@ -85,7 +139,9 @@ def region_for_order(order: int) -> str:
         return "latin_america"
     if 96 <= order <= 100:
         return "america"
-    raise ValueError(f"Order {order} out of 1..100 range")
+    if 101 <= order <= 300:
+        return ALL_REGIONS[((order - 1) // 10) % 6]
+    raise ValueError(f"Order {order} out of 1..300 range")
 
 
 def shape_for_order(order: int, existing_shape: str | None = None) -> str:
@@ -150,6 +206,71 @@ TITLES_56_100 = {
     100: "World Tour Finale",
 }
 
+MILESTONE_TITLES_101_300 = {
+    115: "Golden Pin Vault",
+    135: "Subway Lift Nexus",
+    150: "Meridian Halfway Hub",
+    155: "Misty Spine Terminal",
+    175: "Bulldozer Crown Yard",
+    195: "Mega Tunnel Gateway",
+    200: "Crossroads Bicentennial",
+    215: "Firebreak Splitway",
+    235: "Iron Clamp Citadel",
+    250: "Quarter-Millennium Plaza",
+    275: "Monarch Spine Concourse",
+    300: "Grandmaster Zenith",
+}
+
+REGION_TITLE_ADJECTIVES = {
+    "east_asia": ["Jade", "Sakura", "Neon", "Lantern", "Bamboo", "Crimson", "Silk", "Pagoda", "Koi", "Velvet"],
+    "south_asia": ["Saffron", "Marigold", "Monsoon", "Ivory", "Spice", "Lotus", "Banyan", "Amber", "Mango", "Sandal"],
+    "middle_east": ["Amber", "Sandstone", "Mirage", "Crescent", "Cedar", "Dune", "Saffron", "Mosaic", "Copper", "Oasis"],
+    "africa": ["Savanna", "Acacia", "Serengeti", "Baobab", "Ochre", "Kilima", "Zambezi", "Sunset", "Atlas", "Rift"],
+    "latin_america": ["Fiesta", "Andean", "Emerald", "Tango", "Coral", "Solstice", "Carnival", "Sierra", "Cacao", "Lagoon"],
+    "america": ["Midtown", "Skyline", "Canyon", "Redwood", "Harbor", "Liberty", "Route", "Prairie", "Summit", "Metro"],
+}
+
+REGION_TITLE_NOUNS = {
+    "east_asia": ["Viaduct", "Express", "Crossing", "Shinkansen", "Arcade", "Promenade", "Interchange", "Terminal", "Causeway", "Gate"],
+    "south_asia": ["Bazaar", "Junction", "Flyover", "Corridor", "Overpass", "Station", "Parkway", "Roundabout", "Arcade", "Bypass"],
+    "middle_east": ["Soukway", "Archway", "Caravan", "Boulevard", "Concourse", "Passage", "Rotunda", "Terrace", "Depot", "Plaza"],
+    "africa": ["Highway", "Convoy", "Turnpike", "Avenue", "Loopway", "Transit", "Crosstown", "Skyway", "Esplanade", "Way"],
+    "latin_america": ["Avenida", "Mirador", "Switchback", "Paseo", "Circuit", "Rambla", "Malecón", "Tramway", "Plaza", "Loop"],
+    "america": ["Freeway", "Turnpike", "Parkway", "Overpass", "Interstate", "Crosstown", "Terminal", "Boulevard", "Beltway", "Bypass"],
+}
+
+
+def _build_titles_101_300() -> dict[int, str]:
+    used = set(TITLES_56_100.values()) | set(MILESTONE_TITLES_101_300.values())
+    out: dict[int, str] = {}
+    region_counts: dict[str, int] = {r: 0 for r in ALL_REGIONS}
+    for order in range(101, 301):
+        if order in MILESTONE_TITLES_101_300:
+            out[order] = MILESTONE_TITLES_101_300[order]
+            continue
+        reg = region_for_order(order)
+        adjs = REGION_TITLE_ADJECTIVES[reg]
+        nouns = REGION_TITLE_NOUNS[reg]
+        k = region_counts[reg]
+        # Walk coprime strides so consecutive levels in a region never repeat adjective or noun
+        title = None
+        for probe in range(len(adjs) * len(nouns)):
+            idx = k + probe
+            cand = f"{adjs[idx % len(adjs)]} {nouns[(idx * 3 + idx // len(adjs)) % len(nouns)]}"
+            if cand not in used:
+                title = cand
+                used.add(cand)
+                region_counts[reg] = idx + 1
+                break
+        if title is None:
+            title = f"{reg.replace('_', ' ').title()} Hub {order}"
+            used.add(title)
+        out[order] = title
+    return out
+
+
+TITLES_101_300 = _build_titles_101_300()
+
 
 def update_existing_1_55() -> None:
     for order in range(1, 56):
@@ -161,85 +282,153 @@ def update_existing_1_55() -> None:
         path.write_text(json.dumps(data, indent=2) + "\n")
 
 
-def build_cfg_56_100(order: int, attempt_offset: int = 0) -> dict:
+def build_cfg_56_300(order: int, attempt_offset: int = 0) -> dict:
     region = region_for_order(order)
-    title = TITLES_56_100[order]
+    title = TITLES_56_100[order] if order <= 100 else TITLES_101_300[order]
     shape = shape_for_order(order)
-    lot_style = ALL_LOT_STYLES[(order - 56 + attempt_offset) % len(ALL_LOT_STYLES)]
+    if attempt_offset == 0 and order in SHOWCASE_LOT_STYLES:
+        lot_style = SHOWCASE_LOT_STYLES[order]
+    else:
+        lot_style = ALL_LOT_STYLES[(order - 56 + attempt_offset) % len(ALL_LOT_STYLES)]
 
     # 4-level rhythm: 0=Breather Hard (4b), 1=Tactical Hard (4b), 2=Multi-Mechanic Hard (4b), 3=Super Hard Showcase (5b)
-    # Keep Lv 99 as Multi-Mechanic Hard (4b) and Lv 100 as 5-bay Expert World Tour Finale.
+    # Keep Lv 99 as Multi-Mechanic Hard (4b), Lv 100 as 5-bay World Tour Finale, and Lv 300 as 5-bay Grandmaster Zenith.
     if order == 99:
         phase = 2
     elif order == 100:
         phase = 3
+    elif order >= 101:
+        phase = (order - 101) % 4
     else:
         phase = (order - 56) % 4
+
+    # Color palette debuts: brown @ 65 (10), navy @ 75 (11), lavender @ 90 (12)
+    if order >= 90:
+        colors = 12
+    elif order >= 75:
+        colors = 11
+    elif order >= 65:
+        colors = 10
+    else:
+        colors = 9
 
     if phase == 0:
         bays = 4
         diff = "hard"
-        w, h = 12, 12
-        colors = 8
-        buses = 12
-        vans = 13
-        coaches = 2
-        mysteries = 6
-        min_veh = 42
-        garages = 1 if order % 2 == 0 else 0
-        limos = 1 if order % 3 == 0 else 0
-        ambulances = 0
-        frozen = 3 if order % 2 == 1 else 0
-        boom_gates = 0
-        boulders = []
+        w, h = 13, 13
+        buses = 15 + (order % 3)
+        vans = 16
+        mysteries = 10
+        min_veh = 44 + (order % 3) * 2
+        garages = 1 if order % 2 == 0 else 2
+        limos = 1 if order % 2 == 0 else 0
+        ambulances = 1 if order % 3 == 0 else 0
+        frozen = 4
+        boom_gates = 1 if order % 2 == 1 else 0
+        boulders = [(2, 8), (3, 16)] if order % 2 == 0 else []
     elif phase == 1:
         bays = 4
         diff = "hard"
-        w, h = 13, 13
-        colors = 8
-        buses = 13
-        vans = 14
-        coaches = 2
-        mysteries = 7
-        min_veh = 45
-        garages = 2 if order % 2 == 0 else 1
+        w, h = 14, 14
+        buses = 16 + (order % 3)
+        vans = 17
+        mysteries = 11
+        min_veh = 48 + (order % 3) * 2
+        garages = 2
         limos = 1
-        ambulances = 1 if order % 2 == 1 else 0
-        frozen = 3
+        ambulances = 1
+        frozen = 5
         boom_gates = 1
-        boulders = []
+        boulders = [(2, 8), (3, 16)]
     elif phase == 2:
         bays = 4
         diff = "hard"
-        w, h = 13, 13
-        colors = 8
-        buses = 14
-        vans = 15
-        coaches = 2
-        mysteries = 8
-        min_veh = 47
-        garages = 2 if order % 3 == 0 else 0
+        w, h = 14, 14
+        buses = 17 + (order % 3)
+        vans = 18
+        mysteries = 12
+        min_veh = 50 + (order % 3) * 2
+        garages = 2
         limos = 1
-        ambulances = 1
-        frozen = 4
-        boom_gates = 2 if order % 2 == 0 else 1
-        boulders = [(2, 6), (3, 12)]
+        ambulances = 1 if order % 2 == 0 else 2
+        frozen = 6
+        boom_gates = 2
+        boulders = [(2, 9), (3, 17)]
     else:
         bays = 5
         diff = "expert"
         w, h = 14, 14
-        colors = 9
-        buses = 15
-        vans = 16
-        coaches = 3
-        mysteries = 9
-        min_veh = 50
-        garages = 2 if order % 2 == 0 else 3
-        limos = 2 if order in (67, 79, 91, 100) else 1
-        ambulances = 2 if order in (75, 87, 100) else 1
-        frozen = 5
+        buses = 18 + (order % 3)
+        vans = 19
+        mysteries = 14
+        min_veh = 54 + (order % 3) * 2
+        garages = 3 if order % 2 == 1 else 2
+        limos = 2 if (order in (63, 67, 75, 79, 87, 91, 95, 100, 300) or (order >= 120 and order % 8 == 0)) else 1
+        ambulances = 2 if (order in (63, 71, 75, 83, 87, 95, 100, 300) or (order >= 140 and order % 8 == 4)) else 1
+        frozen = 7
         boom_gates = 2
-        boulders = [(2, 5), (3, 10), (4, 15)]
+        boulders = [(2, 7), (3, 14), (4, 21)]
+
+    # 300-level endgame mechanic debut schedule
+    # 80+: bidirectional_frac (0.12..0.28)
+    bidirectional_frac = 0.0
+    if order >= 80:
+        if order == 80:
+            bidirectional_frac = 0.20
+        else:
+            bidirectional_frac = round(0.12 + min(0.16, ((order - 80) / 160.0) * 0.16), 2)
+
+    # 100+: deep garages (5..8) on twin_garage_wall; 4 on Grandmaster phase >= 2
+    garage_depth = 3
+    if order >= 100 and lot_style == "twin_garage_wall":
+        garage_depth = 5 + (order % 4)
+        garages = max(garages, 2)
+    elif order >= 240 and phase >= 2:
+        garage_depth = 4
+
+    # 115+: pull_pins (1..2)
+    pull_pins = 0
+    if order >= 115:
+        if order == 115 or order >= 240 or order % 2 == 1 or phase >= 1:
+            pull_pins = 2 if (phase == 3 or (order >= 180 and phase >= 2)) else 1
+
+    # 135+: 2-layer underground liftPlatforms (1..2)
+    lifts = 0
+    if order >= 135:
+        if phase == 3 or (order >= 220 and phase >= 2):
+            lifts = 2
+        elif order == 135 or order >= 240 or order % 2 == 1:
+            lifts = 1
+
+    # 155+: fog_count (4..9)
+    fog_count = 0
+    if order >= 155:
+        if order in (155, 215) or order >= 240 or order % 2 == 1 or phase >= 2:
+            fog_count = min(9, 4 + phase * 2 + (order % 2))
+
+    # 175+: bulldozers (1..2) paired with boulders
+    if order == 175 and not boulders:
+        boulders = [(2, 8), (3, 16)]
+    bulldozers = 0
+    if order >= 175 and boulders:
+        bulldozers = 2 if (len(boulders) >= 2 and phase >= 2) else 1
+
+    # 195+: wide_tunnel on select twin_garage_wall / mystery_vault / milestone levels
+    wide_tunnel = order >= 195 and (
+        lot_style in ("twin_garage_wall", "mystery_vault")
+        or order in (195, 200, 225, 250, 275, 300)
+    )
+
+    # 215+: fire_trucks (1) paired with fog/ice
+    fire_trucks = 0
+    if order >= 215 and (fog_count > 0 or frozen > 0):
+        fire_trucks = 1
+
+    # 235+: clamps (1) clamping 2-3 central buses
+    clamps = 0
+    if order >= 235:
+        if order == 235 or order >= 240 or phase >= 1 or order % 2 == 1:
+            clamps = 1
 
     coaches = int(round(min_veh * 0.20))
 
@@ -266,16 +455,26 @@ def build_cfg_56_100(order: int, attempt_offset: int = 0) -> dict:
         "ambulances": ambulances,
         "vans": vans,
         "garages": garages,
+        "garage_depth": garage_depth,
+        "wide_tunnel": wide_tunnel,
         "frozen": frozen,
         "boom_gates": boom_gates,
         "boulders": boulders,
+        "chains": 2 if phase == 3 else (1 if phase in (1, 2) else 0),
+        "bidirectional_frac": bidirectional_frac,
+        "fog_count": fog_count,
+        "bulldozers": bulldozers,
+        "fire_trucks": fire_trucks,
+        "pull_pins": pull_pins,
+        "lifts": lifts,
+        "clamps": clamps,
         "min_veh": min_veh,
         "seed": 5600 + order * 173 + attempt_offset * 991,
     }
 
 
 def has_turn1_color_lock(lvl: dict) -> bool:
-    """Return True if zero initially unblocked vehicles match initial activeLoop colors."""
+    """Return True if zero initially unblocked passenger-carrying vehicles match initial activeLoop colors."""
     obbs = [
         gsl.make_obb(v["pose"]["xMilli"] / 1000.0, v["pose"]["yMilli"] / 1000.0, v["pose"]["angleDeg"], v["kind"])
         for v in lvl["vehicles"]
@@ -285,13 +484,34 @@ def has_turn1_color_lock(lvl: dict) -> bool:
         for g in lvl["garages"]
         if g["queue"]
     ]
+    clamped_ids = {
+        vid
+        for c in lvl.get("clamps", [])
+        if c.get("remainingDepartures", 0) > 0
+        for vid in c.get("targetVehicleIds", [])
+    }
     unblocked_colors = set()
     for i, vo in enumerate(obbs):
-        blocked = any(j != i and gsl.swept_hit(vo, obbs[j]) is not None for j in range(len(obbs)))
-        if not blocked:
-            blocked = any(gsl.swept_hit(vo, go) is not None for go in g_obbs)
-        if not blocked and lvl["vehicles"][i].get("frozenDepartures", 0) == 0:
-            unblocked_colors.add(lvl["vehicles"][i]["color"])
+        v = lvl["vehicles"][i]
+        if v["kind"] in gsl.UTILITY_KINDS or v.get("frozenDepartures", 0) > 0 or v["id"] in clamped_ids:
+            continue
+        def _ray_clear(test_obb) -> bool:
+            if any(j != i and gsl.swept_hit(test_obb, obbs[j]) is not None for j in range(len(obbs))):
+                return False
+            if any(gsl.swept_hit(test_obb, go) is not None for go in g_obbs):
+                return False
+            return True
+        clear = _ray_clear(vo)
+        if not clear and v.get("bidirectional"):
+            rev_obb = gsl.make_obb(
+                v["pose"]["xMilli"] / 1000.0,
+                v["pose"]["yMilli"] / 1000.0,
+                (v["pose"]["angleDeg"] + 180) % 360,
+                v["kind"],
+            )
+            clear = _ray_clear(rev_obb)
+        if clear:
+            unblocked_colors.add(v["color"])
 
     loop_cap = lvl["loopCapacity"]
     loop_colors = set()
@@ -304,26 +524,39 @@ def has_turn1_color_lock(lvl: dict) -> bool:
     return len(unblocked_colors & loop_colors) == 0
 
 
-def generate_56_100(only_orders: set[int] | None = None) -> None:
-    for order in range(56, 101):
+SEED_START_OFFSET = {57: 3, 63: 5, 74: 4, 86: 2, 90: 3, 99: 5}
+
+
+def generate_56_300(only_orders: set[int] | None = None) -> None:
+    for order in range(56, 301):
         if only_orders is not None and order not in only_orders:
             continue
         lvl = None
-        for attempt in range(16):
-            cfg = build_cfg_56_100(order, attempt_offset=attempt)
+        start_off = SEED_START_OFFSET.get(order, 0)
+        for attempt in range(start_off, start_off + 8):
+            cfg = build_cfg_56_300(order, attempt_offset=attempt)
             try:
                 cand = gsl.generate_shaped_level(cfg)
             except RuntimeError:
                 continue
-            total_veh = len(cand["vehicles"]) + sum(len(g["queue"]) for g in cand["garages"])
+            lift_hidden = sum(len(lp.get("hiddenVehicles", [])) for lp in cand.get("liftPlatforms", []))
+            total_veh = len(cand["vehicles"]) + sum(len(g["queue"]) for g in cand["garages"]) + lift_hidden
             total_pax = sum(r["count"] for r in cand["passengerRuns"]) + sum(
                 r["count"] for r in cand["gatedPassengerRuns"]
             )
             coach_cnt = sum(1 for v in cand["vehicles"] if v["kind"] == "coach")
-            coach_share = coach_cnt / max(1, total_veh)
-            if 30 <= total_veh <= 65 and 720 <= total_pax <= 1900 and has_turn1_color_lock(cand):
+            coach_share = coach_cnt / max(1, len(cand["vehicles"]))
+            has_wide = any(g.get("wideGroup") for g in cand.get("garages", []))
+            has_deep = any(len(g.get("queue", [])) >= 5 for g in cand.get("garages", []))
+            has_lift = bool(cand.get("liftPlatforms"))
+            wants_special = (
+                (cfg.get("wide_tunnel") and has_wide)
+                or (cfg.get("garage_depth", 0) >= 5 and has_deep)
+                or (order == 135 and has_lift)
+            )
+            if 30 <= total_veh <= 96 and 720 <= total_pax <= 2800 and has_turn1_color_lock(cand):
                 lvl = cand
-                if coach_share >= 0.14 or attempt >= 10:
+                if wants_special or coach_share >= 0.14 or attempt >= start_off + 4:
                     break
             if lvl is None:
                 lvl = cand
@@ -331,34 +564,45 @@ def generate_56_100(only_orders: set[int] | None = None) -> None:
         lvl["regionTheme"] = region_for_order(order)
         fname = f"level-{order:02d}.json"
         (LEVELS_DIR / fname).write_text(json.dumps(lvl, indent=2) + "\n")
-        total_veh = len(lvl["vehicles"]) + sum(len(g["queue"]) for g in lvl["garages"])
+        lift_hidden = sum(len(lp.get("hiddenVehicles", [])) for lp in lvl.get("liftPlatforms", []))
+        total_veh = len(lvl["vehicles"]) + sum(len(g["queue"]) for g in lvl["garages"]) + lift_hidden
         total_pax = sum(r["count"] for r in lvl["passengerRuns"]) + sum(
             r["count"] for r in lvl["gatedPassengerRuns"]
         )
         print(
-            f"Generated {fname}: {lvl['title']:<22} | {lvl['regionTheme']:<13} | {lvl['trackShape']:<8} | "
+            f"Generated {fname}: {lvl['title']:<24} | {lvl['regionTheme']:<13} | {lvl['trackShape']:<8} | "
             f"bays={lvl['bayCount']} | veh={total_veh:>2} | pax={total_pax:>4}"
         )
 
 
 def write_index() -> None:
-    all_files = [f"level-{i:02d}.json" for i in range(1, 101)]
-    (LEVELS_DIR / "index.json").write_text(json.dumps(all_files, indent=2) + "\n")
+    all_files = [f"level-{i:02d}.json" for i in range(1, 301)]
+    idx_path = LEVELS_DIR / "index.json"
+    tmp_path = LEVELS_DIR / f".index.json.tmp.{os.getpid()}"
+    tmp_path.write_text(json.dumps(all_files, indent=2) + "\n")
+    os.replace(tmp_path, idx_path)
     print(f"Updated levels/index.json with {len(all_files)} levels.")
 
 
 def main() -> None:
-    only_orders = None
+    only_orders: set[int] | None = None
     if "--only" in sys.argv:
         idx = sys.argv.index("--only")
         if idx + 1 < len(sys.argv):
             only_orders = {int(x.strip()) for x in sys.argv[idx + 1].split(",") if x.strip()}
+    if "--range" in sys.argv:
+        idx = sys.argv.index("--range")
+        if idx + 2 < len(sys.argv):
+            r_start = int(sys.argv[idx + 1])
+            r_end = int(sys.argv[idx + 2])
+            r_set = set(range(r_start, r_end + 1))
+            only_orders = r_set if only_orders is None else (only_orders | r_set)
 
     if only_orders is None or any(o <= 55 for o in only_orders):
         update_existing_1_55()
         print("Updated Levels 1-55 with regionTheme and rotated trackShape.")
 
-    generate_56_100(only_orders)
+    generate_56_300(only_orders)
     write_index()
 
 

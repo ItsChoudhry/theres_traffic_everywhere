@@ -3,7 +3,7 @@ use wasm_bindgen::prelude::*;
 use crate::endless::{
     generate_daily_level, generate_endless_level, generate_endless_level_with_seed,
 };
-use crate::engine::{apply_action, get_unblocked_vehicle_ids, init_level};
+use crate::engine::{apply_action, get_pullable_pin_ids, get_unblocked_vehicle_ids, init_level};
 use crate::solver::{solve_from_state, solve_level};
 use crate::types::{GameAction, GameState, LevelDefinition};
 use crate::validator::validate_level;
@@ -37,6 +37,14 @@ pub fn wasm_get_unblocked_vehicles(state_json: &str) -> Result<String, JsValue> 
     serde_json::to_string(&ids).map_err(to_js_err)
 }
 
+/// Return a JSON array of pull-pin IDs whose exit ray is currently clear.
+#[wasm_bindgen]
+pub fn wasm_get_pullable_pin_ids(state_json: &str) -> Result<String, JsValue> {
+    let state: GameState = serde_json::from_str(state_json).map_err(to_js_err)?;
+    let ids = get_pullable_pin_ids(&state);
+    serde_json::to_string(&ids).map_err(to_js_err)
+}
+
 /// Validate a JSON-serialized `LevelDefinition` and return a `ValidationReport`.
 #[wasm_bindgen]
 pub fn wasm_validate_level(level_json: &str) -> Result<String, JsValue> {
@@ -62,7 +70,7 @@ pub fn wasm_solve_from_state(state_json: &str, max_states: u32) -> Result<String
 }
 
 /// Generate a validated, booster-free solvable endless `LevelDefinition`
-/// for `level_order >= 101` (randomized when `random_seed` is provided) and return it as JSON.
+/// for `level_order >= 301` (randomized when `random_seed` is provided) and return it as JSON.
 #[wasm_bindgen]
 pub fn wasm_generate_endless_level(
     level_order: u32,
@@ -140,6 +148,16 @@ impl WasmSession {
             .as_ref()
             .ok_or_else(|| to_js_err("WasmSession has no active GameState"))?;
         let ids = get_unblocked_vehicle_ids(state);
+        serde_json::to_string(&ids).map_err(to_js_err)
+    }
+
+    /// Return a JSON array of pull-pin IDs currently pullable from the resident `GameState`.
+    pub fn get_pullable_pin_ids(&self) -> Result<String, JsValue> {
+        let state = self
+            .state
+            .as_ref()
+            .ok_or_else(|| to_js_err("WasmSession has no active GameState"))?;
+        let ids = get_pullable_pin_ids(state);
         serde_json::to_string(&ids).map_err(to_js_err)
     }
 

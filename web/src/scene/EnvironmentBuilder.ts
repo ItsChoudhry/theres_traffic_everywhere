@@ -64,18 +64,18 @@ export interface TrackGeometryRig {
 }
 
 export function setupStudioLighting(scene: THREE.Scene): void {
-  const hemi = new THREE.HemisphereLight(0xffffff, 0xb8cae2, 0.80);
+  const hemi = new THREE.HemisphereLight(0xffffff, 0xb8cae2, 0.64);
   hemi.name = 'studioHemiLight';
   hemi.position.set(0, 26, 0);
   scene.add(hemi);
 
-  const sun = new THREE.DirectionalLight(0xfffef8, 1.12);
+  const sun = new THREE.DirectionalLight(0xfffef8, 1.28);
   sun.name = 'studioSunLight';
   sun.position.set(-5.8, 22, 7.5);
   sun.castShadow = false;
   scene.add(sun);
 
-  const rim = new THREE.DirectionalLight(0xeef5ff, 0.22);
+  const rim = new THREE.DirectionalLight(0xeef5ff, 0.28);
   rim.name = 'studioRimLight';
   rim.position.set(8.0, 12, -8.0);
   scene.add(rim);
@@ -827,7 +827,7 @@ function getRegionPlazaTexture(region: RegionThemeId): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX * 4, repeatY * 2);
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   tex.needsUpdate = true;
   regionPlazaTextures.set(region, tex);
   return tex;
@@ -916,7 +916,7 @@ function getRegionLotTexture(region: RegionThemeId): THREE.CanvasTexture {
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   tex.needsUpdate = true;
   regionLotTextures.set(region, tex);
   return tex;
@@ -940,16 +940,16 @@ function createFallbackRegionTree(region: RegionThemeId): THREE.Group {
   const def = REGION_DEFINITIONS[region];
   const crownHex =
     region === 'middle_east'
-      ? 0x4d7c0f
+      ? 0x62803c
       : region === 'africa'
-        ? 0x65a30d
+        ? 0x7c9c43
         : region === 'east_asia'
-          ? 0xf472b6
+          ? 0xd689b0
           : region === 'south_asia'
-            ? 0x22c55e
+            ? 0x55a868
             : region === 'latin_america'
-              ? 0x10b981
-              : 0x16a34a;
+              ? 0x469c7e
+              : 0x4c9460;
 
   const trunkMat = new THREE.MeshLambertMaterial({ color: 0x7c583c });
   const crownMat = new THREE.MeshLambertMaterial({
@@ -1033,7 +1033,7 @@ function getBiomeLotTexture(theme: BiomeTheme): THREE.CanvasTexture {
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   tex.needsUpdate = true;
   biomeLotTextures.set(theme, tex);
   return tex;
@@ -1101,7 +1101,7 @@ function getLockedBoomGateSignTexture(remainingToOpen: number): THREE.CanvasText
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   tex.needsUpdate = true;
   lockedBoomSignCache.set(remainingToOpen, tex);
   return tex;
@@ -1355,7 +1355,7 @@ function getCrispWallAOTexture(): THREE.CanvasTexture {
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   tex.needsUpdate = true;
   cachedCrispWallAoTex = tex;
   return tex;

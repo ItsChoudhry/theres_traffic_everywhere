@@ -2,8 +2,8 @@ use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use crate::engine::{
-    apply_action, collect_dispatch_group, first_blocker_for_vehicle, init_level,
-    resolve_group_exit_order,
+    apply_action, collect_dispatch_group, first_blocker_for_vehicle, get_pullable_pin_ids,
+    init_level, is_vehicle_clamped, resolve_group_exit_order,
 };
 use crate::types::{
     BaySlot, ColorId, GameAction, GameState, GameStatus, LevelDefinition, SolveResult,
@@ -17,6 +17,9 @@ use crate::types::{
 struct BaseStateKey {
     lot_mask: u128,
     garage_remaining: Vec<u8>,
+    pins_remaining: u32,
+    lifts_remaining: u8,
+    clamp_counts: Vec<u16>,
     occupied_bays: Vec<(ColorId, u16, u16)>,
     boulder_counts: Vec<u16>,
     frozen_counts: Vec<(u8, u16)>,
@@ -32,6 +35,11 @@ fn build_id_index(state: &GameState) -> HashMap<String, u8> {
             all_ids.push(q.id.clone());
         }
     }
+    for lift in &state.lift_platforms {
+        for hv in &lift.hidden_vehicles {
+            all_ids.push(hv.id.clone());
+        }
+    }
     all_ids.sort();
     all_ids.dedup();
     all_ids
@@ -41,7 +49,22 @@ fn build_id_index(state: &GameState) -> HashMap<String, u8> {
         .collect()
 }
 
-fn canonical_key(state: &GameState, id_map: &HashMap<String, u8>) -> (BaseStateKey, Vec<(u8, u16)>) {
+fn build_pin_id_index(state: &GameState) -> HashMap<String, u8> {
+    let mut all_ids: Vec<String> = state.pull_pins.iter().map(|p| p.id.clone()).collect();
+    all_ids.sort();
+    all_ids.dedup();
+    all_ids
+        .into_iter()
+        .enumerate()
+        .map(|(i, id)| (id, (i.min(31)) as u8))
+        .collect()
+}
+
+fn canonical_key(
+    state: &GameState,
+    id_map: &HashMap<String, u8>,
+    pin_map: &HashMap<String, u8>,
+) -> (BaseStateKey, Vec<(u8, u16)>) {
     let mut lot_mask = 0u128;
     let mut frozen_counts: Vec<(u8, u16)> = Vec::new();
     let mut amb_countdowns: Vec<(u8, u16)> = Vec::new();
@@ -87,9 +110,27 @@ fn canonical_key(state: &GameState, id_map: &HashMap<String, u8>) -> (BaseStateK
     let mut active_loop_colors = state.active_loop.clone();
     active_loop_colors.sort();
 
+    let mut pins_remaining = 0u32;
+    for p in &state.pull_pins {
+        let bit = *pin_map.get(&p.id).unwrap_or(&0);
+        pins_remaining |= 1u32 << bit;
+    }
+
+    let lifts_remaining = state.lift_platforms.len().min(u8::MAX as usize) as u8;
+
+    let mut clamp_counts: Vec<u16> = state
+        .clamps
+        .iter()
+        .map(|c| c.remaining_departures)
+        .collect();
+    clamp_counts.sort_unstable();
+
     let key = BaseStateKey {
         lot_mask,
         garage_remaining,
+        pins_remaining,
+        lifts_remaining,
+        clamp_counts,
         occupied_bays,
         boulder_counts,
         frozen_counts,
@@ -150,6 +191,7 @@ fn has_doomed_ambulance(state: &GameState) -> bool {
             }
             if cd == 1
                 && (v.frozen_departures > 0
+                    || is_vehicle_clamped(state, &v.id)
                     || first_blocker_for_vehicle(state, v, &occupied, &empty_set).is_some())
             {
                 return true;
@@ -194,6 +236,11 @@ fn heuristic_priority(state: &GameState, moves_so_far: usize) -> u32 {
         (state.active_loop.len() + state.feeder_queue.len() + state.gated_passengers.len()) as u32;
     let remaining_lot = state.vehicles.len() as u32;
     let remaining_garage: u32 = state.garages.iter().map(|g| g.queue.len() as u32).sum();
+    let remaining_lift: u32 = state
+        .lift_platforms
+        .iter()
+        .map(|l| l.hidden_vehicles.len() as u32)
+        .sum();
     let occupied_bays = count_occupied_bays(&state.bays) as u32;
     let boulders = state
         .bays
@@ -205,6 +252,13 @@ fn heuristic_priority(state: &GameState, moves_so_far: usize) -> u32 {
         .vehicles
         .iter()
         .map(|v| v.frozen_departures as u32)
+        .sum();
+    let fogged_count = state.vehicles.iter().filter(|v| v.fogged).count() as u32;
+    let pins_remaining = state.pull_pins.len() as u32;
+    let clamp_sum: u32 = state
+        .clamps
+        .iter()
+        .map(|c| c.remaining_departures as u32)
         .sum();
     let gated_pax = state.gated_passengers.len() as u32;
 
@@ -220,10 +274,13 @@ fn heuristic_priority(state: &GameState, moves_so_far: usize) -> u32 {
     }
 
     remaining_pax * 4
-        + (remaining_lot + remaining_garage) * 6
+        + (remaining_lot + remaining_garage + remaining_lift) * 6
         + occupied_bays * 12
-        + boulders * 12
+        + boulders * 18
         + frozen_sum * 4
+        + fogged_count * 3
+        + pins_remaining * 10
+        + clamp_sum * 3
         + gated_pax
         + amb_penalty
         + moves_so_far as u32
@@ -263,10 +320,11 @@ pub fn solve_from_state(initial: &GameState, max_states: usize) -> SolveResult {
     }
 
     let id_map = build_id_index(initial);
+    let pin_map = build_pin_id_index(initial);
     let mut visited: HashMap<BaseStateKey, Vec<Vec<(u8, u16)>>> = HashMap::new();
     let mut heap: BinaryHeap<SearchNode> = BinaryHeap::new();
 
-    let (init_key, init_amb) = canonical_key(initial, &id_map);
+    let (init_key, init_amb) = canonical_key(initial, &id_map, &pin_map);
     accept_with_dominance(&mut visited, init_key, init_amb);
     heap.push(SearchNode {
         priority: heuristic_priority(initial, 0),
@@ -290,12 +348,8 @@ pub fn solve_from_state(initial: &GameState, max_states: usize) -> SolveResult {
             .filter(|b| matches!(b, BaySlot::Empty))
             .count();
 
-        if empty_bays == 0 {
-            continue;
-        }
-
         let mut seen_groups: HashSet<String> = HashSet::new();
-        let mut candidate_ids: Vec<String> = Vec::new();
+        let mut candidate_actions: Vec<(String, GameAction)> = Vec::new();
 
         for v in &node.state.vehicles {
             let group_key = v
@@ -306,23 +360,26 @@ pub fn solve_from_state(initial: &GameState, max_states: usize) -> SolveResult {
                 continue;
             }
             let group = collect_dispatch_group(&node.state, &v.id);
-            if group.len() <= empty_bays
-                && group.iter().all(|m| m.frozen_departures == 0)
+            let is_utility = group.len() == 1 && group[0].kind.is_utility();
+            if (is_utility || group.len() <= empty_bays)
+                && group
+                    .iter()
+                    .all(|m| m.frozen_departures == 0 && !is_vehicle_clamped(&node.state, &m.id))
                 && resolve_group_exit_order(&node.state, &group).is_ok()
             {
-                candidate_ids.push(group[0].id.clone());
+                let id = group[0].id.clone();
+                candidate_actions.push((id.clone(), GameAction::DispatchVehicle { vehicle_id: id }));
             }
         }
 
-        candidate_ids.sort();
+        for pin_id in get_pullable_pin_ids(&node.state) {
+            candidate_actions.push((format!("pin:{}", pin_id), GameAction::PullPin { pin_id }));
+        }
 
-        for vehicle_id in candidate_ids {
-            let res = apply_action(
-                &node.state,
-                &GameAction::DispatchVehicle {
-                    vehicle_id: vehicle_id.clone(),
-                },
-            );
+        candidate_actions.sort_by(|a, b| a.0.cmp(&b.0));
+
+        for (move_label, action) in candidate_actions {
+            let res = apply_action(&node.state, &action);
             if !res.changed {
                 continue;
             }
@@ -331,7 +388,7 @@ pub fn solve_from_state(initial: &GameState, max_states: usize) -> SolveResult {
             let peak = node.peak_occupied_bays.max(occupied_after);
 
             let mut next_moves = node.moves.clone();
-            next_moves.push(vehicle_id);
+            next_moves.push(move_label);
 
             match res.state.status {
                 GameStatus::Won => {
@@ -347,7 +404,7 @@ pub fn solve_from_state(initial: &GameState, max_states: usize) -> SolveResult {
                     if has_doomed_ambulance(&res.state) {
                         continue;
                     }
-                    let (key, amb_cd) = canonical_key(&res.state, &id_map);
+                    let (key, amb_cd) = canonical_key(&res.state, &id_map, &pin_map);
                     if accept_with_dominance(&mut visited, key, amb_cd) {
                         let priority = heuristic_priority(&res.state, next_moves.len());
                         heap.push(SearchNode {

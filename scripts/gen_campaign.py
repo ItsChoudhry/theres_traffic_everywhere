@@ -16,26 +16,26 @@ SPECS = {
 ALL_COLORS = ["red", "blue", "cyan", "yellow", "green", "purple", "orange", "pink"]
 
 LEVEL_CONFIGS = [
-    dict(order=1, id="level-01", title="Morning Commute", difficulty="easy", shape="oval", lot="compact", w=6, h=6, loop_cap=52, colors=4, coaches=0, buses=1, vans=2, garages=0, g_depth=2, mysteries=0, chains=0, seed=101),
-    dict(order=2, id="level-02", title="Jumbo Commute", difficulty="easy", shape="oval", lot="compact", w=8, h=7, loop_cap=60, colors=5, coaches=1, buses=2, vans=3, garages=0, g_depth=2, mysteries=0, chains=0, seed=202),
-    dict(order=3, id="level-03", title="Stadium Express", difficulty="easy", shape="capsule", lot="courtyard", w=9, h=8, loop_cap=64, colors=5, coaches=1, buses=3, vans=3, garages=0, g_depth=2, mysteries=0, chains=0, seed=303),
-    dict(order=4, id="level-04", title="Heartbeat Terminal", difficulty="easy", shape="heart", lot="cross_wings", w=9, h=8, loop_cap=64, colors=6, coaches=1, buses=3, vans=3, garages=0, g_depth=2, mysteries=0, chains=0, seed=404),
-    dict(order=5, id="level-05", title="Cathedral Arch", difficulty="easy", shape="arch", lot="split_avenue", w=9, h=9, loop_cap=64, colors=6, coaches=1, buses=3, vans=3, garages=0, g_depth=2, mysteries=0, chains=0, seed=505),
-    dict(order=6, id="level-06", title="Underground Depot", difficulty="easy", shape="bowtie", lot="compact", w=10, h=9, loop_cap=104, colors=7, coaches=2, buses=4, vans=4, garages=2, g_depth=3, mysteries=4, chains=0, seed=606),
-    dict(order=7, id="level-07", title="Wave Bypass", difficulty="easy", shape="kidney", lot="courtyard", w=10, h=9, loop_cap=64, colors=7, coaches=2, buses=4, vans=4, garages=0, g_depth=3, mysteries=4, chains=0, seed=707),
-    dict(order=8, id="level-08", title="Convoy Chains", difficulty="easy", shape="capsule", lot="cross_wings", w=10, h=9, loop_cap=64, colors=6, coaches=2, buses=4, vans=4, garages=0, g_depth=3, mysteries=3, chains=2, seed=808),
-    dict(order=9, id="level-09", title="Twin Depots", difficulty="easy", shape="oval", lot="compact", w=11, h=10, loop_cap=132, colors=8, coaches=2, buses=5, vans=5, garages=2, g_depth=3, mysteries=5, chains=0, seed=919),
-    dict(order=10, id="level-10", title="Peak Traffic Fever", difficulty="easy", shape="arch", lot="cross_wings", w=11, h=10, loop_cap=64, colors=8, coaches=2, buses=5, vans=5, garages=1, g_depth=3, mysteries=5, chains=1, seed=1010),
-    dict(order=11, id="level-11", title="Shuttle Express", difficulty="easy", shape="oval", lot="courtyard", w=11, h=10, loop_cap=60, colors=7, coaches=2, buses=8, vans=8, garages=1, g_depth=3, mysteries=5, chains=0, seed=1111),
-    dict(order=12, id="level-12", title="Harbor Loop", difficulty="easy", shape="kidney", lot="diamond_heart", w=11, h=10, loop_cap=60, colors=8, coaches=2, buses=8, vans=8, garages=2, g_depth=3, mysteries=5, chains=0, seed=1212),
-    dict(order=13, id="level-13", title="Grand Boulevard", difficulty="easy", shape="capsule", lot="split_avenue", w=11, h=10, loop_cap=60, colors=8, coaches=2, buses=8, vans=8, garages=1, g_depth=3, mysteries=5, chains=1, seed=1313),
-    dict(order=14, id="level-14", title="Valentine Rush", difficulty="easy", shape="heart", lot="diamond_heart", w=11, h=10, loop_cap=60, colors=8, coaches=2, buses=8, vans=8, garages=1, g_depth=3, mysteries=5, chains=0, seed=1414),
-    dict(order=15, id="level-15", title="Boulder Plaza", difficulty="easy", shape="diamond", lot="compact", w=11, h=10, loop_cap=132, colors=8, coaches=3, buses=8, vans=8, garages=2, g_depth=3, mysteries=6, chains=0, boulder=(2, 4), seed=1515),
-    dict(order=16, id="level-16", title="Metro Hub", difficulty="easy", shape="oval", lot="cross_wings", w=11, h=10, loop_cap=60, colors=8, coaches=3, buses=8, vans=8, garages=2, g_depth=3, mysteries=6, chains=1, seed=1616),
-    dict(order=17, id="level-17", title="S-Curve Rush", difficulty="easy", shape="kidney", lot="split_avenue", w=11, h=10, loop_cap=60, colors=8, coaches=3, buses=8, vans=8, garages=2, g_depth=3, mysteries=6, chains=1, seed=1717),
-    dict(order=18, id="level-18", title="Quarry Bypass", difficulty="easy", shape="capsule", lot="courtyard", w=11, h=10, loop_cap=60, colors=8, coaches=3, buses=8, vans=8, garages=2, g_depth=3, mysteries=6, chains=1, boulder=(2, 4), seed=1818),
-    dict(order=19, id="level-19", title="Heart of the City", difficulty="easy", shape="heart", lot="diamond_heart", w=11, h=10, loop_cap=60, colors=8, coaches=3, buses=8, vans=8, garages=2, g_depth=3, mysteries=6, chains=1, seed=1919),
-    dict(order=20, id="level-20", title="City Traffic Master", difficulty="easy", shape="arch", lot="cross_wings", w=11, h=10, loop_cap=60, colors=8, coaches=3, buses=8, vans=8, garages=2, g_depth=3, mysteries=6, chains=1, boulder=(2, 4), seed=2020),
+    dict(order=1, id="level-01", title="Morning Commute", difficulty="easy", shape="oval", lot="compact", w=8, h=7, loop_cap=104, colors=7, coaches=0, buses=4, vans=5, garages=0, g_depth=2, mysteries=4, chains=0, seed=111),
+    dict(order=2, id="level-02", title="Jumbo Commute", difficulty="easy", shape="oval", lot="compact", w=9, h=8, loop_cap=104, colors=7, coaches=1, buses=5, vans=6, garages=0, g_depth=2, mysteries=5, chains=0, seed=212),
+    dict(order=3, id="level-03", title="Stadium Express", difficulty="easy", shape="capsule", lot="courtyard", w=9, h=8, loop_cap=132, colors=6, coaches=1, buses=4, vans=4, garages=0, g_depth=2, mysteries=3, chains=0, seed=303),
+    dict(order=4, id="level-04", title="Heartbeat Terminal", difficulty="easy", shape="heart", lot="cross_wings", w=9, h=8, loop_cap=132, colors=7, coaches=1, buses=4, vans=5, garages=0, g_depth=2, mysteries=4, chains=0, seed=404),
+    dict(order=5, id="level-05", title="Cathedral Arch", difficulty="easy", shape="arch", lot="split_avenue", w=9, h=9, loop_cap=132, colors=7, coaches=1, buses=4, vans=5, garages=0, g_depth=2, mysteries=4, chains=0, seed=505),
+    dict(order=6, id="level-06", title="Underground Depot", difficulty="easy", shape="bowtie", lot="compact", w=11, h=9, loop_cap=132, colors=8, coaches=3, buses=7, vans=8, garages=2, g_depth=3, mysteries=8, chains=0, boulder=(2, 6), seed=616),
+    dict(order=7, id="level-07", title="Wave Bypass", difficulty="easy", shape="kidney", lot="courtyard", w=10, h=9, loop_cap=132, colors=8, coaches=2, buses=6, vans=6, garages=0, g_depth=3, mysteries=6, chains=0, seed=707),
+    dict(order=8, id="level-08", title="Convoy Chains", difficulty="easy", shape="capsule", lot="cross_wings", w=10, h=9, loop_cap=132, colors=8, coaches=2, buses=6, vans=6, garages=0, g_depth=3, mysteries=6, chains=2, seed=808),
+    dict(order=9, id="level-09", title="Twin Depots", difficulty="easy", shape="oval", lot="compact", w=11, h=10, loop_cap=104, colors=8, coaches=4, buses=8, vans=9, garages=2, g_depth=3, mysteries=10, chains=0, boulder=(2, 7), seed=929),
+    dict(order=10, id="level-10", title="Peak Traffic Fever", difficulty="easy", shape="arch", lot="cross_wings", w=11, h=10, loop_cap=132, colors=8, coaches=3, buses=8, vans=8, garages=1, g_depth=3, mysteries=8, chains=1, seed=1010),
+    dict(order=11, id="level-11", title="Shuttle Express", difficulty="easy", shape="oval", lot="courtyard", w=11, h=10, loop_cap=104, colors=8, coaches=3, buses=9, vans=9, garages=1, g_depth=3, mysteries=8, chains=0, seed=1111),
+    dict(order=12, id="level-12", title="Harbor Loop", difficulty="easy", shape="kidney", lot="diamond_heart", w=11, h=10, loop_cap=132, colors=8, coaches=3, buses=9, vans=9, garages=2, g_depth=3, mysteries=8, chains=0, seed=1212),
+    dict(order=13, id="level-13", title="Grand Boulevard", difficulty="easy", shape="capsule", lot="split_avenue", w=11, h=10, loop_cap=132, colors=8, coaches=3, buses=9, vans=9, garages=1, g_depth=3, mysteries=8, chains=1, seed=1313),
+    dict(order=14, id="level-14", title="Valentine Rush", difficulty="easy", shape="heart", lot="diamond_heart", w=11, h=10, loop_cap=132, colors=8, coaches=3, buses=9, vans=9, garages=1, g_depth=3, mysteries=8, chains=0, seed=1414),
+    dict(order=15, id="level-15", title="Boulder Plaza", difficulty="easy", shape="diamond", lot="compact", w=12, h=10, loop_cap=132, colors=8, coaches=5, buses=10, vans=10, garages=2, g_depth=3, mysteries=11, chains=0, boulder=(2, 7), seed=1525),
+    dict(order=16, id="level-16", title="Metro Hub", difficulty="easy", shape="oval", lot="cross_wings", w=11, h=10, loop_cap=104, colors=8, coaches=4, buses=10, vans=10, garages=2, g_depth=3, mysteries=9, chains=1, seed=1616),
+    dict(order=17, id="level-17", title="S-Curve Rush", difficulty="easy", shape="kidney", lot="split_avenue", w=11, h=10, loop_cap=132, colors=8, coaches=4, buses=10, vans=10, garages=2, g_depth=3, mysteries=9, chains=1, seed=1717),
+    dict(order=18, id="level-18", title="Quarry Bypass", difficulty="easy", shape="capsule", lot="courtyard", w=11, h=10, loop_cap=132, colors=8, coaches=4, buses=10, vans=10, garages=2, g_depth=3, mysteries=9, chains=1, boulder=(2, 6), seed=1818),
+    dict(order=19, id="level-19", title="Heart of the City", difficulty="easy", shape="heart", lot="diamond_heart", w=11, h=10, loop_cap=132, colors=8, coaches=4, buses=10, vans=10, garages=2, g_depth=3, mysteries=9, chains=1, seed=1919),
+    dict(order=20, id="level-20", title="City Traffic Master", difficulty="easy", shape="arch", lot="cross_wings", w=11, h=10, loop_cap=132, colors=8, coaches=4, buses=10, vans=10, garages=2, g_depth=3, mysteries=9, chains=1, boulder=(2, 6), seed=2020),
 ]
 
 
@@ -461,13 +461,20 @@ def build_level(cfg):
     # past `loopCapacity` in the feeder queue, forcing genuine bay-parking decisions!
     has_boulder = bool(cfg.get("boulder"))
     ordered_stream = list(peel_order)
-    if cfg["order"] >= 11:
+    if cfg["order"] >= 1:
         reordered = []
         wi = 0
         n_ord = len(ordered_stream)
         while wi < n_ord:
-            hold_k = 1 if (has_boulder and wi < 10) else 2
-            flush_k = 5
+            if cfg["order"] <= 2:
+                hold_k = 2 if wi >= 6 else 1
+                flush_k = 8
+            elif cfg["order"] <= 10:
+                hold_k = 1 if (has_boulder and wi < 10) else 2
+                flush_k = 9
+            else:
+                hold_k = 1 if (has_boulder and wi < 12) else 2
+                flush_k = 10
             end_i = min(n_ord, wi + hold_k + flush_k)
             cyc = ordered_stream[wi:end_i]
             if len(cyc) >= hold_k + 3:
@@ -485,19 +492,19 @@ def build_level(cfg):
     for step_idx, (color, cap) in enumerate(ordered_stream):
         can_hold = step_idx >= next_big_hold_allowed
         if cap == 40 and can_hold and step_idx < n_peel - 3:
-            d1 = min(n_peel - 2, step_idx + 6)
-            d2 = min(n_peel - 1, step_idx + 11)
+            d1 = min(n_peel - 2, step_idx + 8)
+            d2 = min(n_peel - 1, step_idx + 14)
             staged.append((step_idx, tie, color, 16)); tie += 1
             staged.append((d1, tie, color, 12)); tie += 1
             staged.append((d2, tie, color, 12)); tie += 1
-            next_big_hold_allowed = step_idx + 3
+            next_big_hold_allowed = step_idx + 2
         elif cap == 24 and can_hold and step_idx < n_peel - 2:
-            d1 = min(n_peel - 1, step_idx + 6)
+            d1 = min(n_peel - 1, step_idx + 8)
             staged.append((step_idx, tie, color, 12)); tie += 1
             staged.append((d1, tie, color, 12)); tie += 1
-            next_big_hold_allowed = step_idx + 2
-        elif cap == 16 and can_hold and cfg["order"] >= 5 and step_idx % 2 == 1 and step_idx < n_peel - 2:
-            d1 = min(n_peel - 1, step_idx + 4)
+            next_big_hold_allowed = step_idx + 1
+        elif cap == 16 and can_hold and cfg["order"] >= 2 and step_idx % 2 == 1 and step_idx < n_peel - 2:
+            d1 = min(n_peel - 1, step_idx + 6)
             staged.append((step_idx, tie, color, 8)); tie += 1
             staged.append((d1, tie, color, 8)); tie += 1
         else:

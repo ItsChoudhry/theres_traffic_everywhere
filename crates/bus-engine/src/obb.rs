@@ -1,4 +1,6 @@
-use crate::types::{Direction, FreeformPose, GarageState, GridPoint, VehicleKind, VehicleState};
+use crate::types::{
+    Direction, FreeformPose, GarageState, GridPoint, PullPinState, VehicleKind, VehicleState,
+};
 
 /// 2D Oriented Bounding Box in grid-cell coordinates (+X right, +Y down/South).
 #[derive(Debug, Clone, Copy)]
@@ -39,6 +41,8 @@ impl Obb2D {
             VehicleKind::Coach => (0.43, 1.84),
             VehicleKind::Limo => (0.42, 1.88),
             VehicleKind::Ambulance => (0.40, 0.84),
+            VehicleKind::Bulldozer => (0.40, 0.82),
+            VehicleKind::FireTruck => (0.42, 1.34),
         };
         Self {
             cx,
@@ -107,6 +111,22 @@ impl Obb2D {
             }
         } else {
             Self::from_grid_cell(GridPoint { x: g.x, y: g.y })
+        }
+    }
+
+    pub fn from_pin(pin: &PullPinState) -> Self {
+        let rad = (pin.pose.angle_deg as f64).to_radians();
+        let fx = rad.cos();
+        let fy = rad.sin();
+        Self {
+            cx: pin.pose.x_milli as f64 / 1000.0,
+            cy: pin.pose.y_milli as f64 / 1000.0,
+            fx,
+            fy,
+            rx: -fy,
+            ry: fx,
+            hl: (pin.length_milli as f64 / 1000.0) * 0.5,
+            hw: 0.24,
         }
     }
 
@@ -244,6 +264,8 @@ pub fn freeform_garage_spawn_pose(garage_pose: FreeformPose, kind: VehicleKind) 
         VehicleKind::Coach => 1.84,
         VehicleKind::Limo => 1.88,
         VehicleKind::Ambulance => 0.84,
+        VehicleKind::Bulldozer => 0.82,
+        VehicleKind::FireTruck => 1.34,
     };
     let offset = 0.50 + hl + 0.08;
     let cx = garage_pose.x_milli as f64 / 1000.0 + rad.cos() * offset;

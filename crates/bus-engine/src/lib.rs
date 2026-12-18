@@ -9,7 +9,7 @@ pub mod wasm;
 pub use endless::{
     generate_daily_level, generate_endless_level, generate_endless_level_with_seed,
 };
-pub use engine::{apply_action, get_unblocked_vehicle_ids, init_level};
+pub use engine::{apply_action, get_pullable_pin_ids, get_unblocked_vehicle_ids, init_level};
 pub use solver::{solve_from_state, solve_level};
 pub use types::*;
 pub use validator::validate_level;
@@ -52,6 +52,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 VehicleDefinition {
                     id: "v2".to_string(),
@@ -65,9 +67,14 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
             ],
             garages: vec![],
+            pull_pins: vec![],
+            lift_platforms: vec![],
+            clamps: vec![],
             passenger_runs: vec![
                 PassengerRun {
                     color: ColorId::Red,
@@ -173,6 +180,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 VehicleDefinition {
                     id: "g1".to_string(),
@@ -186,6 +195,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 VehicleDefinition {
                     id: "y1".to_string(),
@@ -199,6 +210,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 VehicleDefinition {
                     id: "r1".to_string(),
@@ -212,9 +225,14 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
             ],
             garages: vec![],
+            pull_pins: vec![],
+            lift_platforms: vec![],
+            clamps: vec![],
             passenger_runs: vec![
                 PassengerRun {
                     color: ColorId::Red,
@@ -294,6 +312,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 VehicleDefinition {
                     id: "car1".to_string(),
@@ -307,6 +327,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 VehicleDefinition {
                     id: "blue1".to_string(),
@@ -320,9 +342,14 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
             ],
             garages: vec![],
+            pull_pins: vec![],
+            lift_platforms: vec![],
+            clamps: vec![],
             passenger_runs: vec![
                 PassengerRun {
                     color: ColorId::Red,
@@ -414,6 +441,8 @@ mod tests {
                     chain_group: Some("pair1".to_string()),
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 VehicleDefinition {
                     id: "c2".to_string(),
@@ -427,9 +456,14 @@ mod tests {
                     chain_group: Some("pair1".to_string()),
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
             ],
             garages: vec![],
+            pull_pins: vec![],
+            lift_platforms: vec![],
+            clamps: vec![],
             passenger_runs: vec![
                 PassengerRun {
                     color: ColorId::Red,
@@ -495,6 +529,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 VehicleDefinition {
                     id: "b1".to_string(),
@@ -508,9 +544,14 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
             ],
             garages: vec![],
+            pull_pins: vec![],
+            lift_platforms: vec![],
+            clamps: vec![],
             passenger_runs: vec![
                 PassengerRun {
                     color: ColorId::Red,
@@ -582,6 +623,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 VehicleDefinition {
                     id: "hidden".to_string(),
@@ -595,6 +638,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
             ],
             garages: vec![GarageDefinition {
@@ -603,6 +648,7 @@ mod tests {
                 y: 1,
                 exit_direction: Direction::E,
                 pose: None,
+                wide_group: None,
                 queue: vec![GarageVehicleSpec {
                     id: "spawned".to_string(),
                     kind: VehicleKind::Car,
@@ -610,6 +656,9 @@ mod tests {
                     mystery: false,
                 }],
             }],
+            pull_pins: vec![],
+            lift_platforms: vec![],
+            clamps: vec![],
             passenger_runs: vec![
                 PassengerRun {
                     color: ColorId::Red,
@@ -708,6 +757,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 // Vertical car pointing North straight THROUGH garage (2,2)!
                 VehicleDefinition {
@@ -722,6 +773,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
             ],
             garages: vec![GarageDefinition {
@@ -730,6 +783,7 @@ mod tests {
                 y: 2,
                 exit_direction: Direction::E,
                 pose: None,
+                wide_group: None,
                 queue: vec![GarageVehicleSpec {
                     id: "g1_a".to_string(),
                     kind: VehicleKind::Car,
@@ -737,6 +791,9 @@ mod tests {
                     mystery: false,
                 }],
             }],
+            pull_pins: vec![],
+            lift_platforms: vec![],
+            clamps: vec![],
             passenger_runs: vec![
                 PassengerRun { color: ColorId::Red, count: 8 },
                 PassengerRun { color: ColorId::Blue, count: 8 },
@@ -805,6 +862,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 VehicleDefinition {
                     id: "behind".to_string(),
@@ -818,6 +877,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
             ],
             garages: vec![GarageDefinition {
@@ -826,6 +887,7 @@ mod tests {
                 y: 2,
                 exit_direction: Direction::E,
                 pose: None,
+                wide_group: None,
                 queue: vec![
                     GarageVehicleSpec {
                         id: "c1".to_string(),
@@ -847,6 +909,9 @@ mod tests {
                     },
                 ],
             }],
+            pull_pins: vec![],
+            lift_platforms: vec![],
+            clamps: vec![],
             passenger_runs: vec![
                 PassengerRun { color: ColorId::Red, count: 16 },
                 PassengerRun { color: ColorId::Blue, count: 8 },
@@ -942,6 +1007,8 @@ mod tests {
                 chain_group: None,
                 ambulance_countdown: None,
                 frozen_departures: 0,
+                bidirectional: false,
+                fogged: false,
             }],
             garages: vec![GarageDefinition {
                 id: "g_angled".to_string(),
@@ -953,6 +1020,7 @@ mod tests {
                     y_milli: 4400,
                     angle_deg: 45,
                 }),
+                wide_group: None,
                 queue: vec![
                     GarageVehicleSpec {
                         id: "a1".to_string(),
@@ -974,6 +1042,9 @@ mod tests {
                     },
                 ],
             }],
+            pull_pins: vec![],
+            lift_platforms: vec![],
+            clamps: vec![],
             passenger_runs: vec![
                 PassengerRun { color: ColorId::Red, count: 16 },
                 PassengerRun { color: ColorId::Blue, count: 8 },
@@ -1041,6 +1112,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 VehicleDefinition {
                     id: "r1".to_string(),
@@ -1054,9 +1127,14 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
             ],
             garages: vec![],
+            pull_pins: vec![],
+            lift_platforms: vec![],
+            clamps: vec![],
             passenger_runs: vec![
                 PassengerRun {
                     color: ColorId::Red,
@@ -1166,6 +1244,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 VehicleDefinition {
                     id: "b1".to_string(),
@@ -1179,6 +1259,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 VehicleDefinition {
                     id: "g1".to_string(),
@@ -1192,9 +1274,14 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
             ],
             garages: vec![],
+            pull_pins: vec![],
+            lift_platforms: vec![],
+            clamps: vec![],
             passenger_runs: vec![
                 PassengerRun {
                     color: ColorId::Red,
@@ -1298,6 +1385,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 VehicleDefinition {
                     id: "rear".to_string(),
@@ -1315,9 +1404,14 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
             ],
             garages: vec![],
+            pull_pins: vec![],
+            lift_platforms: vec![],
+            clamps: vec![],
             passenger_runs: vec![
                 PassengerRun {
                     color: ColorId::Red,
@@ -1408,6 +1502,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 VehicleDefinition {
                     id: "b".to_string(),
@@ -1425,9 +1521,14 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
             ],
             garages: vec![],
+            pull_pins: vec![],
+            lift_platforms: vec![],
+            clamps: vec![],
             passenger_runs: vec![
                 PassengerRun {
                     color: ColorId::Red,
@@ -1478,6 +1579,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 VehicleDefinition {
                     id: "amb1".to_string(),
@@ -1491,6 +1594,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: Some(2), // Must clear blocker (turn 1) then dispatch amb1 (turn 2)!
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 VehicleDefinition {
                     id: "decoy".to_string(),
@@ -1504,9 +1609,14 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
             ],
             garages: vec![],
+            pull_pins: vec![],
+            lift_platforms: vec![],
+            clamps: vec![],
             passenger_runs: vec![
                 PassengerRun { color: ColorId::Red, count: 8 },
                 PassengerRun { color: ColorId::Medic, count: 8 },
@@ -1571,6 +1681,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 VehicleDefinition {
                     id: "limo1".to_string(),
@@ -1584,9 +1696,14 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 1, // Thaws after car1 departs!
+                    bidirectional: false,
+                    fogged: false,
                 },
             ],
             garages: vec![],
+            pull_pins: vec![],
+            lift_platforms: vec![],
+            clamps: vec![],
             passenger_runs: vec![PassengerRun {
                 color: ColorId::Red,
                 count: 8,
@@ -1864,6 +1981,8 @@ mod tests {
                 chain_group: None,
                 ambulance_countdown: None,
                 frozen_departures: 0,
+                bidirectional: false,
+                fogged: false,
             }],
             garages: vec![GarageDefinition {
                 id: "g1".to_string(),
@@ -1871,6 +1990,7 @@ mod tests {
                 y: 2,
                 exit_direction: Direction::E,
                 pose: None,
+                wide_group: None,
                 queue: vec![GarageVehicleSpec {
                     id: "g1_a".to_string(),
                     kind: VehicleKind::Car,
@@ -1878,6 +1998,9 @@ mod tests {
                     mystery: false,
                 }],
             }],
+            pull_pins: vec![],
+            lift_platforms: vec![],
+            clamps: vec![],
             passenger_runs: vec![
                 PassengerRun { color: ColorId::Red, count: 8 },
                 PassengerRun { color: ColorId::Blue, count: 8 },
@@ -1911,5 +2034,453 @@ mod tests {
             swept_obb_hit_distance(&coach_a, &coach_b).is_none(),
             "Adjacent-lane coaches (1.0 cell apart) must clear without snagging"
         );
+    }
+
+    fn make_test_vehicle(
+        id: &str,
+        kind: VehicleKind,
+        color: ColorId,
+        x: u8,
+        y: u8,
+        direction: Direction,
+    ) -> VehicleDefinition {
+        VehicleDefinition {
+            id: id.to_string(),
+            kind,
+            color,
+            x,
+            y,
+            direction,
+            pose: None,
+            mystery: false,
+            chain_group: None,
+            ambulance_countdown: None,
+            frozen_departures: 0,
+            bidirectional: false,
+            fogged: false,
+        }
+    }
+
+    fn make_test_level(id: &str, bay_count: usize, grid_w: u8, grid_h: u8) -> LevelDefinition {
+        LevelDefinition {
+            schema_version: 1,
+            id: id.to_string(),
+            order: 201,
+            title: id.to_string(),
+            difficulty: Difficulty::Medium,
+            grid: GridSize {
+                width: grid_w,
+                height: grid_h,
+            },
+            bay_count,
+            max_extra_bays: 2,
+            track_shape: TrackShape::Oval,
+            biome_theme: BiomeTheme::City,
+            region_theme: None,
+            loop_capacity: 24,
+            blocked_bays: vec![],
+            feeder_gates: vec![],
+            gated_passenger_runs: vec![],
+            walls: vec![],
+            vehicles: vec![],
+            garages: vec![],
+            pull_pins: vec![],
+            lift_platforms: vec![],
+            clamps: vec![],
+            passenger_runs: vec![],
+            boosters: BoosterBudget::default(),
+            par_moves: None,
+        }
+    }
+
+    #[test]
+    fn extra_colors_brown_navy_lavender_board_correctly() {
+        let mut level = make_test_level("test-extra-colors", 4, 6, 6);
+        level.vehicles = vec![
+            make_test_vehicle("br", VehicleKind::Car, ColorId::Brown, 0, 0, Direction::N),
+            make_test_vehicle("nv", VehicleKind::Car, ColorId::Navy, 1, 0, Direction::N),
+            make_test_vehicle("lv", VehicleKind::Car, ColorId::Lavender, 2, 0, Direction::N),
+        ];
+        level.passenger_runs = vec![
+            PassengerRun { color: ColorId::Brown, count: 8 },
+            PassengerRun { color: ColorId::Navy, count: 8 },
+            PassengerRun { color: ColorId::Lavender, count: 8 },
+        ];
+        // Verify camelCase JSON contract for the 3 new colors
+        let json = serde_json::to_string(&level).unwrap();
+        assert!(json.contains("\"brown\""));
+        assert!(json.contains("\"navy\""));
+        assert!(json.contains("\"lavender\""));
+        let roundtrip: LevelDefinition = serde_json::from_str(&json).unwrap();
+        assert_eq!(roundtrip, level);
+
+        let report = validate_level(&level);
+        assert!(report.valid, "{:?}", report.errors);
+
+        let mut s = init_level(&level);
+        for id in ["br", "nv", "lv"] {
+            let res = apply_action(&s, &GameAction::DispatchVehicle { vehicle_id: id.into() });
+            assert!(res.changed);
+            s = res.state;
+        }
+        assert_eq!(s.status, GameStatus::Won);
+        assert_eq!(s.boarded_passengers, 24);
+    }
+
+    #[test]
+    fn bidirectional_vehicle_exits_reverse_when_forward_blocked() {
+        let mut level = make_test_level("test-bidir", 4, 6, 6);
+        level.walls = vec![GridPoint { x: 2, y: 0 }];
+        let mut v = make_test_vehicle("bi", VehicleKind::Car, ColorId::Red, 2, 1, Direction::N);
+        v.bidirectional = true;
+        level.vehicles = vec![v];
+        level.passenger_runs = vec![PassengerRun { color: ColorId::Red, count: 8 }];
+
+        assert!(validate_level(&level).valid);
+        let s0 = init_level(&level);
+        assert_eq!(get_unblocked_vehicle_ids(&s0), vec!["bi"]);
+
+        // Dispatching succeeds via reverse (South) since North is blocked by wall at (2,0)
+        let res = apply_action(&s0, &GameAction::DispatchVehicle { vehicle_id: "bi".into() });
+        assert!(res.changed);
+        assert_eq!(res.state.status, GameStatus::Won);
+
+        // Now verify it blocks when BOTH ends are walled off
+        level.walls.push(GridPoint { x: 2, y: 5 });
+        let s_trapped = init_level(&level);
+        assert_eq!(s_trapped.status, GameStatus::Lost);
+        assert_eq!(s_trapped.loss_reason, Some(LossReason::GridDeadlock));
+    }
+
+    #[test]
+    fn pull_pin_blocks_until_pulled_and_unlocks_vehicle() {
+        let mut level = make_test_level("test-pull-pin", 4, 6, 6);
+        // Car at (2, 2)-(2, 3) facing North (center 2.5, 3.0)
+        level.vehicles = vec![make_test_vehicle(
+            "c1",
+            VehicleKind::Car,
+            ColorId::Blue,
+            2,
+            2,
+            Direction::N,
+        )];
+        // Horizontal pin spanning across y = 1.5, x in [1.0, 4.0], pull ring pointing East (0 deg)
+        level.pull_pins = vec![PullPinDefinition {
+            id: "p1".to_string(),
+            pose: FreeformPose {
+                x_milli: 2500,
+                y_milli: 1500,
+                angle_deg: 0,
+            },
+            length_milli: 3000,
+        }];
+        level.passenger_runs = vec![PassengerRun { color: ColorId::Blue, count: 8 }];
+
+        let report = validate_level(&level);
+        assert!(report.valid, "{:?}", report.errors);
+
+        let s0 = init_level(&level);
+        assert_eq!(s0.status, GameStatus::Playing);
+        assert!(get_unblocked_vehicle_ids(&s0).is_empty());
+        assert_eq!(get_pullable_pin_ids(&s0), vec!["p1"]);
+
+        // Dispatching c1 while pin is in place fails
+        let blocked = apply_action(&s0, &GameAction::DispatchVehicle { vehicle_id: "c1".into() });
+        assert!(!blocked.changed);
+        assert!(matches!(
+            blocked.events.as_slice(),
+            [SimulationEvent::VehicleBlocked { reason: BlockReason::Obstacle, .. }]
+        ));
+
+        // Pull pin p1 -> PinPulled emitted, c1 is now unblocked
+        let pulled = apply_action(&s0, &GameAction::PullPin { pin_id: "p1".into() });
+        assert!(pulled.changed);
+        assert!(pulled.state.pull_pins.is_empty());
+        assert!(pulled
+            .events
+            .iter()
+            .any(|e| matches!(e, SimulationEvent::PinPulled { pin_id } if pin_id == "p1")));
+        assert_eq!(get_unblocked_vehicle_ids(&pulled.state), vec!["c1"]);
+
+        // Solver finds ["pin:p1", "c1"]
+        let sol = solve_level(&level, 1_000);
+        assert!(sol.solvable);
+        assert_eq!(sol.moves, vec!["pin:p1", "c1"]);
+
+        // Also test PinBlocked when a wall sits along the pin's pull ray
+        level.walls = vec![GridPoint { x: 5, y: 1 }];
+        let s_blocked_pin = init_level(&level);
+        let mut s_play = s_blocked_pin.clone();
+        s_play.status = GameStatus::Playing;
+        let pin_res = apply_action(&s_play, &GameAction::PullPin { pin_id: "p1".into() });
+        assert!(!pin_res.changed);
+        assert!(matches!(
+            pin_res.events.as_slice(),
+            [SimulationEvent::PinBlocked { pin_id }] if pin_id == "p1"
+        ));
+    }
+
+    #[test]
+    fn lift_platform_reveals_layer2_when_top_cleared() {
+        let mut level = make_test_level("test-lift", 4, 6, 6);
+        level.vehicles = vec![make_test_vehicle(
+            "top1",
+            VehicleKind::Car,
+            ColorId::Red,
+            1,
+            1,
+            Direction::N,
+        )];
+        level.lift_platforms = vec![LiftPlatformDefinition {
+            id: "lift1".to_string(),
+            x_milli: 1500,
+            y_milli: 2000,
+            width_milli: 1000,
+            height_milli: 2000,
+            top_vehicle_ids: vec!["top1".to_string()],
+            hidden_vehicles: vec![make_test_vehicle(
+                "bot1",
+                VehicleKind::Car,
+                ColorId::Green,
+                1,
+                1,
+                Direction::N,
+            )],
+        }];
+        level.passenger_runs = vec![
+            PassengerRun { color: ColorId::Red, count: 8 },
+            PassengerRun { color: ColorId::Green, count: 8 },
+        ];
+
+        let report = validate_level(&level);
+        assert!(report.valid, "{:?}", report.errors);
+
+        let s0 = init_level(&level);
+        assert_eq!(s0.vehicles.len(), 1);
+        assert_eq!(s0.lift_platforms.len(), 1);
+
+        let s1 = apply_action(&s0, &GameAction::DispatchVehicle { vehicle_id: "top1".into() });
+        assert!(s1.changed);
+        assert!(s1.state.lift_platforms.is_empty());
+        assert!(s1.events.iter().any(|e| matches!(
+            e,
+            SimulationEvent::LiftTriggered { lift_id, vehicles }
+                if lift_id == "lift1" && vehicles.len() == 1 && vehicles[0].id == "bot1"
+        )));
+        assert_eq!(s1.state.vehicles.len(), 1);
+        assert_eq!(s1.state.vehicles[0].id, "bot1");
+        assert_eq!(s1.state.status, GameStatus::Playing);
+
+        let s2 = apply_action(&s1.state, &GameAction::DispatchVehicle { vehicle_id: "bot1".into() });
+        assert!(s2.changed);
+        assert_eq!(s2.state.status, GameStatus::Won);
+
+        let sol = solve_level(&level, 1_000);
+        assert!(sol.solvable);
+        assert_eq!(sol.moves, vec!["top1", "bot1"]);
+    }
+
+    #[test]
+    fn fogged_vehicle_clears_on_neighbor_dispatch_and_fire_truck() {
+        let mut level = make_test_level("test-fog", 4, 8, 8);
+        let v_clear = make_test_vehicle("clear", VehicleKind::Car, ColorId::Red, 0, 0, Direction::N);
+        let mut v_near = make_test_vehicle("near", VehicleKind::Car, ColorId::Blue, 1, 0, Direction::N);
+        v_near.fogged = true;
+        let mut v_far = make_test_vehicle("far", VehicleKind::Car, ColorId::Green, 6, 0, Direction::N);
+        v_far.fogged = true;
+        let ft = make_test_vehicle("ft", VehicleKind::FireTruck, ColorId::Red, 4, 0, Direction::N);
+
+        level.vehicles = vec![v_clear, v_near, v_far, ft];
+        level.passenger_runs = vec![
+            PassengerRun { color: ColorId::Red, count: 8 },
+            PassengerRun { color: ColorId::Blue, count: 8 },
+            PassengerRun { color: ColorId::Green, count: 8 },
+        ];
+        assert!(validate_level(&level).valid);
+
+        let s0 = init_level(&level);
+        // Dispatching `clear` clears `near` (distance 1.0 <= 2.4) but NOT `far` (distance 6.0 > 2.4)
+        let s1 = apply_action(&s0, &GameAction::DispatchVehicle { vehicle_id: "clear".into() });
+        assert!(s1.events.iter().any(|e| matches!(e, SimulationEvent::FogCleared { vehicle_id } if vehicle_id == "near")));
+        assert!(!s1.state.vehicles.iter().find(|v| v.id == "near").unwrap().fogged);
+        assert!(s1.state.vehicles.iter().find(|v| v.id == "far").unwrap().fogged);
+
+        // Dispatching FireTruck clears `far` globally
+        let s2 = apply_action(&s1.state, &GameAction::DispatchVehicle { vehicle_id: "ft".into() });
+        assert!(s2.events.iter().any(|e| matches!(e, SimulationEvent::FogCleared { vehicle_id } if vehicle_id == "far")));
+        assert!(!s2.state.vehicles.iter().find(|v| v.id == "far").unwrap().fogged);
+    }
+
+    #[test]
+    fn bulldozer_smashes_boulder_without_using_bay() {
+        let mut level = make_test_level("test-bulldozer", 2, 6, 6);
+        // Bay 0 is empty, Bay 1 is a boulder requiring 5 departures
+        level.blocked_bays = vec![BlockedBayDefinition {
+            bay_index: 1,
+            clears_after_departures: 5,
+        }];
+        level.vehicles = vec![
+            make_test_vehicle("off", VehicleKind::Car, ColorId::Blue, 0, 0, Direction::N),
+            make_test_vehicle("dozer", VehicleKind::Bulldozer, ColorId::Yellow, 2, 0, Direction::N),
+            make_test_vehicle("match", VehicleKind::Car, ColorId::Red, 4, 0, Direction::N),
+        ];
+        // Red is first in loop (size 8), Blue is second behind it
+        level.loop_capacity = 8;
+        level.passenger_runs = vec![
+            PassengerRun { color: ColorId::Red, count: 8 },
+            PassengerRun { color: ColorId::Blue, count: 8 },
+        ];
+        assert!(validate_level(&level).valid);
+
+        let s0 = init_level(&level);
+        // Park `off` (Blue) into Bay 0 -> now 0 empty bays (Bay 0 occupied, Bay 1 boulder)!
+        let s1 = apply_action(&s0, &GameAction::DispatchVehicle { vehicle_id: "off".into() });
+        assert!(s1.changed);
+        // Still playing because Bulldozer is legally dispatchable without an empty bay!
+        assert_eq!(s1.state.status, GameStatus::Playing);
+        assert_eq!(get_unblocked_vehicle_ids(&s1.state), vec!["dozer"]);
+
+        // Dispatch Bulldozer -> smashes Bay 1 boulder, consumes 0 bays!
+        let s2 = apply_action(&s1.state, &GameAction::DispatchVehicle { vehicle_id: "dozer".into() });
+        assert!(s2.changed);
+        assert!(matches!(s2.state.bays[1], BaySlot::Empty));
+        assert!(s2.events.iter().any(|e| matches!(e, SimulationEvent::BoulderShattered { bay_index: 1 })));
+        assert!(s2.events.iter().any(|e| matches!(
+            e,
+            SimulationEvent::UtilityDispatched {
+                vehicle_id,
+                kind: VehicleKind::Bulldozer,
+                affected_count: 1
+            } if vehicle_id == "dozer"
+        )));
+
+        // Dispatch `match` (Red) into Bay 1 -> wins!
+        let s3 = apply_action(&s2.state, &GameAction::DispatchVehicle { vehicle_id: "match".into() });
+        assert_eq!(s3.state.status, GameStatus::Won);
+
+        // Solver solves from the 0-empty-bay state s1
+        let sol = solve_from_state(&s1.state, 1_000);
+        assert!(sol.solvable);
+        assert_eq!(sol.moves, vec!["dozer", "match"]);
+    }
+
+    #[test]
+    fn fire_truck_clears_fog_and_thaws_ice_without_using_bay() {
+        let mut level = make_test_level("test-firetruck", 2, 8, 6);
+        let mut v_fog = make_test_vehicle("fog1", VehicleKind::Car, ColorId::Red, 0, 0, Direction::N);
+        v_fog.fogged = true;
+        let mut v_ice = make_test_vehicle("ice1", VehicleKind::Car, ColorId::Blue, 6, 0, Direction::N);
+        v_ice.frozen_departures = 2;
+        let ft = make_test_vehicle("ft1", VehicleKind::FireTruck, ColorId::Red, 3, 0, Direction::N);
+
+        level.vehicles = vec![v_fog, v_ice, ft];
+        level.passenger_runs = vec![
+            PassengerRun { color: ColorId::Red, count: 8 },
+            PassengerRun { color: ColorId::Blue, count: 8 },
+        ];
+        assert!(validate_level(&level).valid);
+
+        let s0 = init_level(&level);
+        let s1 = apply_action(&s0, &GameAction::DispatchVehicle { vehicle_id: "ft1".into() });
+        assert!(s1.changed);
+        // No bay occupied
+        assert!(s1.state.bays.iter().all(|b| matches!(b, BaySlot::Empty)));
+        // Fog cleared and ice thawed by 1 (2 -> 1)
+        assert!(!s1.state.vehicles.iter().find(|v| v.id == "fog1").unwrap().fogged);
+        assert_eq!(s1.state.vehicles.iter().find(|v| v.id == "ice1").unwrap().frozen_departures, 1);
+        assert!(s1.events.iter().any(|e| matches!(
+            e,
+            SimulationEvent::UtilityDispatched {
+                vehicle_id,
+                kind: VehicleKind::FireTruck,
+                affected_count: 2
+            } if vehicle_id == "ft1"
+        )));
+    }
+
+    #[test]
+    fn clamp_blocker_locks_multiple_vehicles_until_departures() {
+        let mut level = make_test_level("test-clamp", 4, 8, 6);
+        level.vehicles = vec![
+            make_test_vehicle("free1", VehicleKind::Car, ColorId::Red, 0, 0, Direction::N),
+            make_test_vehicle("free2", VehicleKind::Car, ColorId::Blue, 1, 0, Direction::N),
+            make_test_vehicle("lockA", VehicleKind::Car, ColorId::Green, 3, 0, Direction::N),
+            make_test_vehicle("lockB", VehicleKind::Car, ColorId::Yellow, 4, 0, Direction::N),
+        ];
+        level.clamps = vec![ClampBlockerDefinition {
+            id: "cl1".to_string(),
+            target_vehicle_ids: vec!["lockA".to_string(), "lockB".to_string()],
+            remaining_departures: 2,
+        }];
+        level.passenger_runs = vec![
+            PassengerRun { color: ColorId::Red, count: 8 },
+            PassengerRun { color: ColorId::Blue, count: 8 },
+            PassengerRun { color: ColorId::Green, count: 8 },
+            PassengerRun { color: ColorId::Yellow, count: 8 },
+        ];
+        assert!(validate_level(&level).valid);
+
+        let s0 = init_level(&level);
+        // Both lockA and lockB are clamped
+        let blk = apply_action(&s0, &GameAction::DispatchVehicle { vehicle_id: "lockA".into() });
+        assert!(!blk.changed);
+        assert!(matches!(
+            blk.events.as_slice(),
+            [SimulationEvent::VehicleBlocked { reason: BlockReason::Clamped, .. }]
+        ));
+        assert!(!get_unblocked_vehicle_ids(&s0).contains(&"lockB".to_string()));
+
+        // Departure 1 -> ClampCracked (2 -> 1)
+        let s1 = apply_action(&s0, &GameAction::DispatchVehicle { vehicle_id: "free1".into() });
+        assert!(s1.events.iter().any(|e| matches!(
+            e,
+            SimulationEvent::ClampCracked { clamp_id, remaining_departures: 1 } if clamp_id == "cl1"
+        )));
+        assert!(!get_unblocked_vehicle_ids(&s1.state).contains(&"lockA".to_string()));
+
+        // Departure 2 -> ClampReleased, both lockA and lockB are now free!
+        let s2 = apply_action(&s1.state, &GameAction::DispatchVehicle { vehicle_id: "free2".into() });
+        assert!(s2.state.clamps.is_empty());
+        assert!(s2.events.iter().any(|e| matches!(
+            e,
+            SimulationEvent::ClampReleased { clamp_id } if clamp_id == "cl1"
+        )));
+        let unblocked = get_unblocked_vehicle_ids(&s2.state);
+        assert!(unblocked.contains(&"lockA".to_string()));
+        assert!(unblocked.contains(&"lockB".to_string()));
+
+        let sol = solve_level(&level, 2_000);
+        assert!(sol.solvable);
+    }
+
+    #[test]
+    fn wide_group_garage_field_round_trips_and_spawns() {
+        let mut level = make_test_level("test-wide-garage", 4, 6, 6);
+        level.garages = vec![GarageDefinition {
+            id: "wg1".to_string(),
+            x: 0,
+            y: 1,
+            exit_direction: Direction::E,
+            pose: None,
+            wide_group: Some("mega_north".to_string()),
+            queue: vec![GarageVehicleSpec {
+                id: "wv1".to_string(),
+                kind: VehicleKind::Car,
+                color: ColorId::Brown,
+                mystery: false,
+            }],
+        }];
+        level.passenger_runs = vec![PassengerRun { color: ColorId::Brown, count: 8 }];
+
+        let json = serde_json::to_string(&level).unwrap();
+        assert!(json.contains("\"wideGroup\":\"mega_north\""));
+        let decoded: LevelDefinition = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded.garages[0].wide_group.as_deref(), Some("mega_north"));
+
+        assert!(validate_level(&decoded).valid);
+        let s0 = init_level(&decoded);
+        assert_eq!(s0.vehicles.len(), 1);
+        assert_eq!(s0.vehicles[0].id, "wv1");
+        assert!(s0.garages.is_empty());
     }
 }

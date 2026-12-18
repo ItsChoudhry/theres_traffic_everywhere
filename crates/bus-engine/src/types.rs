@@ -13,6 +13,9 @@ pub enum ColorId {
     Orange,
     Pink,
     Teal,
+    Brown,
+    Navy,
+    Lavender,
     /// Stretch Limo VIP passengers (dudes in suits)
     Vip,
     /// Emergency Ambulance passengers (white units with medic hats)
@@ -41,6 +44,15 @@ impl Direction {
     pub fn is_vertical(self) -> bool {
         matches!(self, Direction::N | Direction::S)
     }
+
+    pub fn opposite(self) -> Self {
+        match self {
+            Direction::N => Direction::S,
+            Direction::E => Direction::W,
+            Direction::S => Direction::N,
+            Direction::W => Direction::E,
+        }
+    }
 }
 
 /// Vehicle size tiers with distinct grid lengths and passenger capacities.
@@ -53,6 +65,8 @@ pub enum VehicleKind {
     Coach,
     Limo,
     Ambulance,
+    Bulldozer,
+    FireTruck,
 }
 
 impl VehicleKind {
@@ -64,6 +78,8 @@ impl VehicleKind {
             VehicleKind::Coach => 4,
             VehicleKind::Limo => 4,
             VehicleKind::Ambulance => 2,
+            VehicleKind::Bulldozer => 2,
+            VehicleKind::FireTruck => 3,
         }
     }
 
@@ -75,7 +91,13 @@ impl VehicleKind {
             VehicleKind::Coach => 40,
             VehicleKind::Limo => 24,
             VehicleKind::Ambulance => 8,
+            VehicleKind::Bulldozer => 0,
+            VehicleKind::FireTruck => 0,
         }
+    }
+
+    pub const fn is_utility(self) -> bool {
+        matches!(self, VehicleKind::Bulldozer | VehicleKind::FireTruck)
     }
 }
 
@@ -169,6 +191,10 @@ pub enum Difficulty {
     Expert,
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VehicleDefinition {
@@ -190,6 +216,10 @@ pub struct VehicleDefinition {
     /// If > 0, encased in ice and cannot move until N vehicle departures thaw it!
     #[serde(default)]
     pub frozen_departures: u16,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bidirectional: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fogged: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -211,8 +241,44 @@ pub struct GarageDefinition {
     pub exit_direction: Direction,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pose: Option<FreeformPose>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wide_group: Option<String>,
     pub queue: Vec<GarageVehicleSpec>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullPinDefinition {
+    pub id: String,
+    pub pose: FreeformPose,
+    pub length_milli: i32,
+}
+
+pub type PullPinState = PullPinDefinition;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiftPlatformDefinition {
+    pub id: String,
+    pub x_milli: i32,
+    pub y_milli: i32,
+    pub width_milli: i32,
+    pub height_milli: i32,
+    pub top_vehicle_ids: Vec<String>,
+    pub hidden_vehicles: Vec<VehicleDefinition>,
+}
+
+pub type LiftPlatformState = LiftPlatformDefinition;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClampBlockerDefinition {
+    pub id: String,
+    pub target_vehicle_ids: Vec<String>,
+    pub remaining_departures: u16,
+}
+
+pub type ClampBlockerState = ClampBlockerDefinition;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -289,6 +355,12 @@ pub struct LevelDefinition {
     pub vehicles: Vec<VehicleDefinition>,
     #[serde(default)]
     pub garages: Vec<GarageDefinition>,
+    #[serde(default)]
+    pub pull_pins: Vec<PullPinDefinition>,
+    #[serde(default)]
+    pub lift_platforms: Vec<LiftPlatformDefinition>,
+    #[serde(default)]
+    pub clamps: Vec<ClampBlockerDefinition>,
     pub passenger_runs: Vec<PassengerRun>,
     #[serde(default)]
     pub boosters: BoosterBudget,
@@ -317,6 +389,10 @@ pub struct VehicleState {
     pub ambulance_countdown: Option<u16>,
     #[serde(default)]
     pub frozen_departures: u16,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bidirectional: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fogged: bool,
 }
 
 impl VehicleState {
@@ -394,6 +470,8 @@ pub struct GarageState {
     pub exit_direction: Direction,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pose: Option<FreeformPose>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wide_group: Option<String>,
     pub queue: Vec<GarageVehicleSpec>,
 }
 
@@ -424,6 +502,12 @@ pub struct GameState {
     pub walls: Vec<GridPoint>,
     pub vehicles: Vec<VehicleState>,
     pub garages: Vec<GarageState>,
+    #[serde(default)]
+    pub pull_pins: Vec<PullPinState>,
+    #[serde(default)]
+    pub lift_platforms: Vec<LiftPlatformState>,
+    #[serde(default)]
+    pub clamps: Vec<ClampBlockerState>,
     /// Dedicated Golden VIP bay (always unlocked; accepts any vehicle even if blocked).
     pub vip_bay: Option<ParkedVehicle>,
     /// Standard unlocked boarding bays (7 standard bays + 1 Gold VIP = 8 total slots).
@@ -473,6 +557,11 @@ pub enum GameAction {
     UseShuffle {
         seed: u64,
     },
+    /// Pulls a blocking rod pin out along its pose exit direction if its path is clear.
+    PullPin {
+        #[serde(rename = "pinId")]
+        pin_id: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -481,6 +570,7 @@ pub enum BlockReason {
     Obstacle,
     InsufficientBays,
     Frozen,
+    Clamped,
 }
 
 /// Deterministic event log emitted per action for driving decoupled UI animations.
@@ -581,6 +671,40 @@ pub enum SimulationEvent {
     LotShuffled {
         #[serde(rename = "swappedCount")]
         swapped_count: usize,
+    },
+    PinPulled {
+        #[serde(rename = "pinId")]
+        pin_id: String,
+    },
+    PinBlocked {
+        #[serde(rename = "pinId")]
+        pin_id: String,
+    },
+    LiftTriggered {
+        #[serde(rename = "liftId")]
+        lift_id: String,
+        vehicles: Vec<VehicleState>,
+    },
+    ClampCracked {
+        #[serde(rename = "clampId")]
+        clamp_id: String,
+        #[serde(rename = "remainingDepartures")]
+        remaining_departures: u16,
+    },
+    ClampReleased {
+        #[serde(rename = "clampId")]
+        clamp_id: String,
+    },
+    FogCleared {
+        #[serde(rename = "vehicleId")]
+        vehicle_id: String,
+    },
+    UtilityDispatched {
+        #[serde(rename = "vehicleId")]
+        vehicle_id: String,
+        kind: VehicleKind,
+        #[serde(rename = "affectedCount")]
+        affected_count: usize,
     },
     LevelWon {
         #[serde(rename = "moveCount")]

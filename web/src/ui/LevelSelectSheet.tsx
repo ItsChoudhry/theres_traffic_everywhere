@@ -94,7 +94,7 @@ export const LevelSelectSheet: React.FC<LevelSelectSheetProps> = ({
   }, [tourLegs]);
 
   const nextEndlessOrder = useMemo(() => {
-    let maxCompleted = 100;
+    let maxCompleted = 300;
     for (const [id, rec] of Object.entries(records)) {
       if (!rec?.completed) continue;
       const order = parseEndlessOrder(id);
@@ -275,7 +275,7 @@ export const LevelSelectSheet: React.FC<LevelSelectSheetProps> = ({
                 borderLeft: '4px solid #4f46e5',
               }}
             >
-              <span>Infinite World Tour (Level 101+)</span>
+              <span>Infinite World Tour (Level 301+)</span>
               <span className="level-biome-sub">Hidden · Random on Open</span>
             </div>
             <button

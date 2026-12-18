@@ -3,8 +3,10 @@ use std::path::PathBuf;
 
 use bus_engine::{
     apply_action, generate_daily_level, generate_endless_level, get_unblocked_vehicle_ids,
-    init_level, solve_level, validate_level, BiomeTheme, ColorId, Difficulty, GameAction,
-    GameStatus, LevelDefinition, SimulationEvent, VehicleKind,
+    init_level,
+    obb::{normalize_pose, obb_overlap, Obb2D},
+    solve_level, validate_level, BiomeTheme, ColorId, Difficulty, GameAction, GameStatus,
+    GarageState, LevelDefinition, SimulationEvent, VehicleKind, VehicleState,
 };
 
 #[test]
@@ -19,8 +21,8 @@ fn all_campaign_levels_are_valid_and_solver_verified_without_boosters() {
 
     assert_eq!(
         files.len(),
-        100,
-        "Expected 100 campaign levels (1-20: 3 bays, 21-50: 4 bays, 51-55: 5 bays, 56-100: 4/5 bays), found {}",
+        300,
+        "Expected 300 campaign levels (1-20: 3 bays, 21-50: 4 bays, 51-55: 5 bays, 56-300: 4/5 bays), found {}",
         files.len()
     );
 
@@ -46,6 +48,8 @@ fn all_campaign_levels_are_valid_and_solver_verified_without_boosters() {
             5
         } else if level.order == 99 {
             4
+        } else if level.order >= 101 {
+            if (level.order - 101) % 4 == 3 { 5 } else { 4 }
         } else if (level.order - 56) % 4 == 3 {
             5
         } else {
@@ -77,6 +81,17 @@ fn all_campaign_levels_are_valid_and_solver_verified_without_boosters() {
             18..=22 | 51..=55 | 85..=90 => bus_engine::RegionTheme::Africa,
             23..=28 | 56..=61 | 91..=95 => bus_engine::RegionTheme::LatinAmerica,
             29..=33 | 62..=66 | 96..=100 => bus_engine::RegionTheme::America,
+            101..=300 => {
+                const ORDER: [bus_engine::RegionTheme; 6] = [
+                    bus_engine::RegionTheme::EastAsia,
+                    bus_engine::RegionTheme::SouthAsia,
+                    bus_engine::RegionTheme::MiddleEast,
+                    bus_engine::RegionTheme::Africa,
+                    bus_engine::RegionTheme::LatinAmerica,
+                    bus_engine::RegionTheme::America,
+                ];
+                ORDER[(((level.order - 1) / 10) % 6) as usize]
+            }
             _ => panic!("Unexpected level order {}", level.order),
         };
         assert_eq!(
@@ -190,7 +205,7 @@ fn all_campaign_levels_are_valid_and_solver_verified_without_boosters() {
         let instant_matches = init_state
             .vehicles
             .iter()
-            .filter(|v| unblocked_ids.contains(&v.id) && loop_colors.contains(&v.color))
+            .filter(|v| !v.kind.is_utility() && unblocked_ids.contains(&v.id) && loop_colors.contains(&v.color))
             .count();
         if level.order >= 11 && level.order != 15 {
             assert_eq!(
@@ -272,12 +287,16 @@ fn dual_gate_campaign_levels_release_passengers_at_first_gate_and_drain_at_secon
             let prev_unlocked = state.feeder_gates.iter().filter(|g| g.unlocked).count();
             let prev_gated = state.gated_passengers.len();
 
-            let res = apply_action(
-                &state,
-                &GameAction::DispatchVehicle {
+            let action = if let Some(pin_id) = mv.strip_prefix("pin:") {
+                GameAction::PullPin {
+                    pin_id: pin_id.to_string(),
+                }
+            } else {
+                GameAction::DispatchVehicle {
                     vehicle_id: mv.clone(),
-                },
-            );
+                }
+            };
+            let res = apply_action(&state, &action);
             assert!(res.changed, "{filename} solver move '{mv}' must change state");
             state = res.state;
 
@@ -363,9 +382,9 @@ fn all_garage_levels_and_daily_have_clean_doorways_and_ordered_last_car_events()
     let campaign_garage_count = targets.len();
     assert!(campaign_garage_count > 0, "Expected campaign levels with garages");
 
-    // Also audit 30 daily challenge levels and 20 endless levels
+    // Also audit 50 daily challenge levels and 50 endless levels
     let mut daily_garage_count = 0usize;
-    for day in 1..=30u32 {
+    for day in 1..=50u32 {
         let lvl = generate_daily_level(20261200 + day);
         let report = validate_level(&lvl);
         assert!(report.valid, "{} failed validation: {:?}", lvl.id, report.errors);
@@ -376,7 +395,7 @@ fn all_garage_levels_and_daily_have_clean_doorways_and_ordered_last_car_events()
     }
     assert!(daily_garage_count > 0, "Expected at least one daily challenge with garages");
 
-    for order in 101..=120u32 {
+    for order in 301..=350u32 {
         let lvl = generate_endless_level(order);
         let report = validate_level(&lvl);
         assert!(report.valid, "{} failed validation: {:?}", lvl.id, report.errors);
@@ -400,7 +419,66 @@ fn all_garage_levels_and_daily_have_clean_doorways_and_ordered_last_car_events()
             level.id
         );
 
+        use std::collections::HashMap;
+        let garage_obbs: HashMap<String, Obb2D> = level
+            .garages
+            .iter()
+            .map(|g| {
+                let gs = GarageState {
+                    id: g.id.clone(),
+                    x: g.x,
+                    y: g.y,
+                    exit_direction: g.exit_direction,
+                    pose: g.pose.map(normalize_pose),
+                    wide_group: g.wide_group.clone(),
+                    queue: vec![],
+                };
+                (g.id.clone(), Obb2D::from_garage(&gs))
+            })
+            .collect();
+
+        // No raw level vehicle may sit underneath/overlap any garage footprint (margin = 0.0)
+        for v in &level.vehicles {
+            let vs = VehicleState {
+                id: v.id.clone(),
+                kind: v.kind,
+                color: v.color,
+                length: v.kind.length(),
+                capacity: v.kind.capacity(),
+                x: v.x,
+                y: v.y,
+                direction: v.direction,
+                pose: v.pose.map(normalize_pose),
+                mystery: v.mystery,
+                revealed: !v.mystery,
+                chain_group: v.chain_group.clone(),
+                ambulance_countdown: v.ambulance_countdown,
+                frozen_departures: v.frozen_departures,
+                bidirectional: v.bidirectional,
+                fogged: v.fogged,
+            };
+            let v_obb = Obb2D::from_vehicle(&vs);
+            for (gid, g_obb) in &garage_obbs {
+                assert!(
+                    !obb_overlap(&v_obb, g_obb, 0.0),
+                    "{}: initial vehicle '{}' overlaps garage '{}' footprint!",
+                    level.id, v.id, gid
+                );
+            }
+        }
+
         let mut state = init_level(level);
+        // Also verify no vehicle overlaps any garage footprint after init_level initial spawns
+        for v in &state.vehicles {
+            let v_obb = Obb2D::from_vehicle(v);
+            for (gid, g_obb) in &garage_obbs {
+                assert!(
+                    !obb_overlap(&v_obb, g_obb, 0.0),
+                    "{}: post-init vehicle '{}' overlaps garage '{}' footprint!",
+                    level.id, v.id, gid
+                );
+            }
+        }
         let mut cleared_garages: HashSet<String> = HashSet::new();
         let expected_garage_ids: HashSet<String> =
             level.garages.iter().map(|g| g.id.clone()).collect();
@@ -413,12 +491,16 @@ fn all_garage_levels_and_daily_have_clean_doorways_and_ordered_last_car_events()
         }
 
         for mv in &solution.moves {
-            let res = apply_action(
-                &state,
-                &GameAction::DispatchVehicle {
+            let action = if let Some(pin_id) = mv.strip_prefix("pin:") {
+                GameAction::PullPin {
+                    pin_id: pin_id.to_string(),
+                }
+            } else {
+                GameAction::DispatchVehicle {
                     vehicle_id: mv.clone(),
-                },
-            );
+                }
+            };
+            let res = apply_action(&state, &action);
             assert!(res.changed, "{} move '{}' did not change state", level.id, mv);
 
             for (ev_idx, evt) in res.events.iter().enumerate() {
@@ -430,6 +512,18 @@ fn all_garage_levels_and_daily_have_clean_doorways_and_ordered_last_car_events()
                         vehicle.id,
                         garage_id
                     );
+                    let v_obb = Obb2D::from_vehicle(vehicle);
+                    for (gid, g_obb) in &garage_obbs {
+                        assert!(
+                            !obb_overlap(&v_obb, g_obb, 0.0),
+                            "{}: spawned vehicle '{}' from '{}' overlaps garage '{}' footprint (cleared={})!",
+                            level.id,
+                            vehicle.id,
+                            garage_id,
+                            gid,
+                            cleared_garages.contains(gid)
+                        );
+                    }
                 }
                 if let SimulationEvent::GarageCleared { garage_id } = evt {
                     let spawned_before = res.events[..ev_idx].iter().any(|prev| {
@@ -444,6 +538,16 @@ fn all_garage_levels_and_daily_have_clean_doorways_and_ordered_last_car_events()
                         level.id,
                         garage_id
                     );
+                    let g_obb = &garage_obbs[garage_id];
+                    for v in &res.state.vehicles {
+                        assert!(
+                            !obb_overlap(&Obb2D::from_vehicle(v), g_obb, 0.0),
+                            "{}: after garage '{}' cleared, vehicle '{}' occupies its footprint!",
+                            level.id,
+                            garage_id,
+                            v.id
+                        );
+                    }
                     cleared_garages.insert(garage_id.clone());
                 }
             }

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::engine::{garage_spawn_anchor, init_level};
+use crate::engine::{garage_spawn_anchor, init_level, vehicle_state_from_def};
 use crate::obb::{freeform_garage_spawn_pose, normalize_pose, obb_overlap, Obb2D};
 use crate::types::{ColorId, GridPoint, LevelDefinition, ValidationReport, VehicleState};
 
@@ -108,7 +108,10 @@ pub fn validate_level(level: &LevelDefinition) -> ValidationReport {
             if !vehicle_ids.insert(spec.id.clone()) {
                 errors.push(format!("Duplicate vehicle id '{}'", spec.id));
             }
-            *color_capacity.entry(spec.color).or_insert(0) += spec.kind.capacity() as u32;
+            let cap = spec.kind.capacity() as u32;
+            if cap > 0 {
+                *color_capacity.entry(spec.color).or_insert(0) += cap;
+            }
 
             let len = spec.kind.length();
             if let Some(g_pose) = garage.pose {
@@ -146,6 +149,8 @@ pub fn validate_level(level: &LevelDefinition) -> ValidationReport {
                             chain_group: None,
                             ambulance_countdown: None,
                             frozen_departures: 0,
+                            bidirectional: false,
+                            fogged: false,
                         };
                         for cell in temp.cells() {
                             if static_obstacles.contains(&cell) {
@@ -179,6 +184,7 @@ pub fn validate_level(level: &LevelDefinition) -> ValidationReport {
                 y: g.y,
                 exit_direction: g.exit_direction,
                 pose: g.pose.map(normalize_pose),
+                wide_group: g.wide_group.clone(),
                 queue: vec![],
             };
             placed_obbs.push((format!("garage('{}')", g.id), Obb2D::from_garage(&gs)));
@@ -190,29 +196,16 @@ pub fn validate_level(level: &LevelDefinition) -> ValidationReport {
         if !vehicle_ids.insert(v.id.clone()) {
             errors.push(format!("Duplicate vehicle id '{}'", v.id));
         }
-        *color_capacity.entry(v.color).or_insert(0) += v.kind.capacity() as u32;
+        let cap = v.kind.capacity() as u32;
+        if cap > 0 {
+            *color_capacity.entry(v.color).or_insert(0) += cap;
+        }
 
         if let Some(ref cg) = v.chain_group {
             *chain_counts.entry(cg.clone()).or_insert(0) += 1;
         }
 
-        let len = v.kind.length();
-        let temp = VehicleState {
-            id: v.id.clone(),
-            kind: v.kind,
-            color: v.color,
-            length: len,
-            capacity: v.kind.capacity(),
-            x: v.x,
-            y: v.y,
-            direction: v.direction,
-            pose: v.pose.map(normalize_pose),
-            mystery: v.mystery,
-            revealed: !v.mystery,
-            chain_group: v.chain_group.clone(),
-            ambulance_countdown: v.ambulance_countdown,
-            frozen_departures: v.frozen_departures,
-        };
+        let temp = vehicle_state_from_def(v);
 
         if let Some(cd) = v.ambulance_countdown {
             if cd == 0 {
@@ -280,22 +273,7 @@ pub fn validate_level(level: &LevelDefinition) -> ValidationReport {
                         spec.kind,
                     );
                     for v in &level.vehicles {
-                        let temp = VehicleState {
-                            id: v.id.clone(),
-                            kind: v.kind,
-                            color: v.color,
-                            length: v.kind.length(),
-                            capacity: v.kind.capacity(),
-                            x: v.x,
-                            y: v.y,
-                            direction: v.direction,
-                            pose: v.pose.map(normalize_pose),
-                            mystery: v.mystery,
-                            revealed: !v.mystery,
-                            chain_group: v.chain_group.clone(),
-                            ambulance_countdown: v.ambulance_countdown,
-                            frozen_departures: v.frozen_departures,
-                        };
+                        let temp = vehicle_state_from_def(v);
                         let v_obb = Obb2D::from_vehicle(&temp);
                         if obb_overlap(&spawn_obb, &v_obb, -0.06) {
                             let v_ang = temp.pose.map(|p| p.angle_deg).unwrap_or_else(|| {
@@ -330,24 +308,14 @@ pub fn validate_level(level: &LevelDefinition) -> ValidationReport {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 };
                 for cell in temp.cells() {
                     for v in &level.vehicles {
                         let v_state = VehicleState {
-                            id: v.id.clone(),
-                            kind: v.kind,
-                            color: v.color,
-                            length: v.kind.length(),
-                            capacity: v.kind.capacity(),
-                            x: v.x,
-                            y: v.y,
-                            direction: v.direction,
                             pose: None,
-                            mystery: v.mystery,
-                            revealed: !v.mystery,
-                            chain_group: v.chain_group.clone(),
-                            ambulance_countdown: v.ambulance_countdown,
-                            frozen_departures: v.frozen_departures,
+                            ..vehicle_state_from_def(v)
                         };
                         if v_state.cells().contains(&cell) {
                             if v.direction != garage.exit_direction {
@@ -367,6 +335,76 @@ pub fn validate_level(level: &LevelDefinition) -> ValidationReport {
                 "Garage '{}' spawn corridor is crowded by multiple vehicles: {:?}",
                 garage.id, spawn_blockers
             ));
+        }
+    }
+
+    // Lift platforms & hidden layer-2 vehicles
+    let mut lift_ids: HashSet<String> = HashSet::new();
+    for lift in &level.lift_platforms {
+        if !lift_ids.insert(lift.id.clone()) {
+            errors.push(format!("Duplicate lift platform id '{}'", lift.id));
+        }
+        let lift_freeform = is_freeform || lift.hidden_vehicles.iter().any(|hv| hv.pose.is_some());
+        let mut hidden_obbs: Vec<(String, Obb2D)> = Vec::new();
+        let mut hidden_cells: HashMap<GridPoint, String> = HashMap::new();
+
+        for hv in &lift.hidden_vehicles {
+            if !vehicle_ids.insert(hv.id.clone()) {
+                errors.push(format!("Duplicate vehicle id '{}'", hv.id));
+            }
+            let cap = hv.kind.capacity() as u32;
+            if cap > 0 {
+                *color_capacity.entry(hv.color).or_insert(0) += cap;
+            }
+            if let Some(cd) = hv.ambulance_countdown {
+                if cd == 0 {
+                    errors.push(format!(
+                        "Hidden ambulance '{}' in lift '{}' must start with ambulanceCountdown > 0",
+                        hv.id, lift.id
+                    ));
+                }
+            }
+            let temp = vehicle_state_from_def(hv);
+            if lift_freeform {
+                let obb = Obb2D::from_vehicle(&temp);
+                let min_bound = -0.45;
+                let max_x = level.grid.width as f64 + 0.45;
+                let max_y = level.grid.height as f64 + 0.45;
+                for (cx, cy) in obb.corners() {
+                    if cx < min_bound || cy < min_bound || cx > max_x || cy > max_y {
+                        errors.push(format!(
+                            "Hidden freeform vehicle '{}' in lift '{}' corner ({:.2}, {:.2}) is out of {}x{} bounds",
+                            hv.id, lift.id, cx, cy, level.grid.width, level.grid.height
+                        ));
+                        break;
+                    }
+                }
+                for (other_id, other_obb) in &hidden_obbs {
+                    if obb_overlap(&obb, other_obb, 0.03) {
+                        errors.push(format!(
+                            "Hidden vehicle '{}' in lift '{}' overlaps hidden vehicle '{}'",
+                            hv.id, lift.id, other_id
+                        ));
+                    }
+                }
+                hidden_obbs.push((hv.id.clone(), obb));
+            } else {
+                for cell in temp.cells() {
+                    if cell.x >= level.grid.width || cell.y >= level.grid.height {
+                        errors.push(format!(
+                            "Hidden vehicle '{}' in lift '{}' cell ({}, {}) is out of grid bounds",
+                            hv.id, lift.id, cell.x, cell.y
+                        ));
+                        continue;
+                    }
+                    if let Some(prev) = hidden_cells.insert(cell, hv.id.clone()) {
+                        errors.push(format!(
+                            "Hidden vehicle '{}' in lift '{}' at ({}, {}) overlaps hidden vehicle '{}'",
+                            hv.id, lift.id, cell.x, cell.y, prev
+                        ));
+                    }
+                }
+            }
         }
     }
 
@@ -434,8 +472,9 @@ pub fn validate_level(level: &LevelDefinition) -> ValidationReport {
 /// can eventually exit the lot with no permanent pinwheel/wall deadlock.
 fn check_geometric_exitability(level: &LevelDefinition, errors: &mut Vec<String>) {
     let mut sim = init_level(level);
-    // Give virtually infinite bays & ignore timers/ice so we test pure spatial exitability
+    // Give virtually infinite bays & ignore timers/ice/clamps so we test pure spatial exitability
     sim.bays = vec![crate::types::BaySlot::Empty; 64];
+    sim.clamps.clear();
     for v in &mut sim.vehicles {
         v.ambulance_countdown = None;
         v.frozen_departures = 0;
@@ -443,31 +482,42 @@ fn check_geometric_exitability(level: &LevelDefinition, errors: &mut Vec<String>
 
     loop {
         let unblocked = crate::engine::get_unblocked_vehicle_ids(&sim);
-        if unblocked.is_empty() {
-            break;
-        }
-        let target_id = unblocked[0].clone();
-        // Remove all vehicles in its group directly & re-trigger garage spawns
-        let res = crate::engine::apply_action(
-            &sim,
-            &crate::types::GameAction::DispatchVehicle {
+        let action = if let Some(target_id) = unblocked.into_iter().next() {
+            crate::types::GameAction::DispatchVehicle {
                 vehicle_id: target_id,
-            },
-        );
+            }
+        } else {
+            let pullable = crate::engine::get_pullable_pin_ids(&sim);
+            if let Some(pin_id) = pullable.into_iter().next() {
+                crate::types::GameAction::PullPin { pin_id }
+            } else {
+                break;
+            }
+        };
+
+        let res = crate::engine::apply_action(&sim, &action);
         if !res.changed {
             break;
         }
         sim = res.state;
-        // Keep bays empty so geometric test never stops due to bays
+        // Keep bays empty and newly spawned lift/garage vehicles unfrozen & untimed
         sim.bays = vec![crate::types::BaySlot::Empty; 64];
+        sim.clamps.clear();
+        for v in &mut sim.vehicles {
+            v.ambulance_countdown = None;
+            v.frozen_departures = 0;
+        }
         sim.status = crate::types::GameStatus::Playing;
         sim.loss_reason = None;
     }
 
-    if !sim.vehicles.is_empty() || sim.garages.iter().any(|g| !g.queue.is_empty()) {
+    if !sim.vehicles.is_empty()
+        || sim.garages.iter().any(|g| !g.queue.is_empty())
+        || !sim.lift_platforms.is_empty()
+    {
         let stuck_ids: Vec<&str> = sim.vehicles.iter().map(|v| v.id.as_str()).collect();
         errors.push(format!(
-            "Geometric deadlock detected: vehicles {:?} (or queued garage vehicles) can never exit",
+            "Geometric deadlock detected: vehicles {:?} (or queued garage/lift vehicles) can never exit",
             stuck_ids
         ));
     }

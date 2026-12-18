@@ -14,69 +14,87 @@ export interface CandyColorSpec {
 export const CANDY_PALETTE: Record<ColorId, CandyColorSpec> = {
   red: {
     label: 'Red',
-    hex: '#f82626',
-    num: 0xf82626,
+    hex: '#d45050',
+    num: 0xd45050,
     pillText: '#ffffff',
   },
   blue: {
     label: 'Blue',
-    hex: '#1478ff',
-    num: 0x1478ff,
+    hex: '#3d79c4',
+    num: 0x3d79c4,
     pillText: '#ffffff',
   },
   cyan: {
     label: 'Cyan',
-    hex: '#00d6ff',
-    num: 0x00d6ff,
+    hex: '#3fb2c9',
+    num: 0x3fb2c9,
     pillText: '#ffffff',
   },
   yellow: {
     label: 'Yellow',
-    hex: '#ffce00',
-    num: 0xffce00,
-    pillText: '#422006',
+    hex: '#e2be42',
+    num: 0xe2be42,
+    pillText: '#3a2408',
   },
   green: {
     label: 'Green',
-    hex: '#32e220',
-    num: 0x32e220,
+    hex: '#5cb852',
+    num: 0x5cb852,
     pillText: '#ffffff',
   },
   purple: {
     label: 'Purple',
-    hex: '#a62cf8',
-    num: 0xa62cf8,
+    hex: '#7c48b0',
+    num: 0x7c48b0,
     pillText: '#ffffff',
   },
   orange: {
     label: 'Orange',
-    hex: '#ff7e08',
-    num: 0xff7e08,
+    hex: '#d9823b',
+    num: 0xd9823b,
     pillText: '#ffffff',
   },
   pink: {
     label: 'Pink',
-    hex: '#ff28b2',
-    num: 0xff28b2,
+    hex: '#d160a6',
+    num: 0xd160a6,
     pillText: '#ffffff',
   },
   teal: {
     label: 'Teal',
-    hex: '#0b8c7c',
-    num: 0x0b8c7c,
+    hex: '#2c7d73',
+    num: 0x2c7d73,
     pillText: '#ffffff',
+  },
+  brown: {
+    label: 'Brown',
+    hex: '#8c5e3c',
+    num: 0x8c5e3c,
+    pillText: '#ffffff',
+  },
+  navy: {
+    label: 'Navy',
+    hex: '#2e4470',
+    num: 0x2e4470,
+    pillText: '#ffffff',
+  },
+  lavender: {
+    label: 'Lavender',
+    hex: '#b39ddb',
+    num: 0xb39ddb,
+    pillText: '#2c1f4a',
   },
   vip: {
     label: 'VIP',
-    hex: '#181e2c',
-    num: 0x181e2c,
-    pillText: '#fcd34d',
+    hex: '#222733',
+    num: 0x222733,
+    pillText: '#e6c86e',
   },
   medic: {
     label: 'Medic',
-    hex: '#f8fafc',
-    num: 0xf8fafc,
-    pillText: '#dc2626',
+    hex: '#f1f4f8',
+    num: 0xf1f4f8,
+    pillText: '#b84242',
   },
 };
 
@@ -91,16 +109,20 @@ function getOrCreateTexture(
   const existing = textureCache.get(key);
   if (existing) return existing;
 
+  const scale = width <= 256 && height <= 256 ? 2 : 1;
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = width * scale;
+  canvas.height = height * scale;
   const ctx = canvas.getContext('2d');
   if (ctx) {
+    if (scale !== 1) ctx.scale(scale, scale);
     draw(ctx, width, height);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = 8;
   tex.needsUpdate = true;
   textureCache.set(key, tex);
   return tex;
@@ -146,8 +168,8 @@ export function getPlazaTileTexture(): THREE.CanvasTexture {
 export function getMeadowGrassTexture(): THREE.CanvasTexture {
   const tex = getOrCreateTexture('plaza-meadow-v1', 128, 128, (ctx, w, h) => {
     const grad = ctx.createLinearGradient(0, 0, w, h);
-    grad.addColorStop(0, '#86d947');
-    grad.addColorStop(1, '#71c634');
+    grad.addColorStop(0, '#8bb868');
+    grad.addColorStop(1, '#78a457');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
@@ -204,7 +226,7 @@ export function getAmbulanceCountdownTexture(remainingTurns: number): THREE.Canv
   const urgent = remainingTurns <= 3;
   return getOrCreateTexture(`amb-cd-v2-${remainingTurns}`, 128, 128, (ctx, w, h) => {
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = urgent ? '#dc2626' : '#ef4444';
+    ctx.fillStyle = urgent ? '#c44545' : '#d45050';
     ctx.beginPath();
     ctx.arc(w / 2, h / 2, 50, 0, Math.PI * 2);
     ctx.fill();
@@ -239,7 +261,7 @@ export function getIceCountTexture(remaining: number): THREE.CanvasTexture {
   return getOrCreateTexture(`ice-cd-v2-${remaining}`, 128, 128, (ctx, w, h) => {
     ctx.clearRect(0, 0, w, h);
     roundRectPath(ctx, 14, 18, w - 28, h - 36, 26);
-    ctx.fillStyle = 'rgba(2, 132, 199, 0.96)';
+    ctx.fillStyle = 'rgba(52, 132, 178, 0.96)';
     ctx.fill();
     ctx.lineWidth = 8;
     ctx.strokeStyle = '#ffffff';
@@ -407,6 +429,84 @@ export function getRoofArrowTexture(isMystery = false): THREE.CanvasTexture {
 }
 
 /**
+ * Crisp white circular refresh/U-turn emblem with subtle dark outline for bidirectional vehicles.
+ */
+export function getBidirectionalArrowTexture(): THREE.CanvasTexture {
+  return getOrCreateTexture('roof-arrow-bidirectional-v1', 128, 128, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    const cx = w / 2;
+    const cy = h / 2;
+    const r = 34;
+    const startAngle = -Math.PI * 0.78;
+    const endAngle = Math.PI * 0.72;
+
+    const strokeArc = (color: string, lineWidth: number) => {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, startAngle, endAngle, false);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lineWidth;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    };
+
+    // Subtle dark halo behind circular arc
+    strokeArc('rgba(15, 23, 42, 0.50)', 22);
+    strokeArc('#ffffff', 14);
+
+    // Arrowhead at endAngle pointing along tangent (clockwise)
+    const tipX = cx + Math.cos(endAngle) * r;
+    const tipY = cy + Math.sin(endAngle) * r;
+    const tangent = endAngle + Math.PI / 2;
+    const headLen = 22;
+    const headSpread = 0.62;
+
+    ctx.beginPath();
+    ctx.moveTo(tipX + Math.cos(tangent) * 10, tipY + Math.sin(tangent) * 10);
+    ctx.lineTo(
+      tipX - Math.cos(tangent - headSpread) * headLen,
+      tipY - Math.sin(tangent - headSpread) * headLen,
+    );
+    ctx.lineTo(
+      tipX - Math.cos(tangent + headSpread) * headLen,
+      tipY - Math.sin(tangent + headSpread) * headLen,
+    );
+    ctx.closePath();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.50)';
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+  });
+}
+
+/**
+ * Warm terracotta-orange badge showing remaining departures needed to release a clamp blocker.
+ */
+export function getClampCountTexture(count: number): THREE.CanvasTexture {
+  return getOrCreateTexture(`clamp-count-v1-${count}`, 128, 128, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#d46a3a';
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, 48, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 9;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 58px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = 'rgba(67, 20, 7, 0.65)';
+    ctx.strokeText(String(count), w / 2, h / 2 + 3);
+    ctx.fillText(String(count), w / 2, h / 2 + 3);
+  });
+}
+
+/**
  * Bold crimson ambulance roof arrow (#dc2626) with crisp white border & soft dark halo
  * so it pops unmistakably on pearl-white ambulance roofs.
  */
@@ -421,7 +521,7 @@ export function getAmbulanceRoofArrowTexture(): THREE.CanvasTexture {
     ctx.lineWidth = 12;
     ctx.strokeStyle = '#ffffff';
     ctx.stroke();
-    ctx.fillStyle = '#dc2626';
+    ctx.fillStyle = '#c44545';
     ctx.fill();
   });
 }
@@ -469,7 +569,7 @@ export function getGarageCountTexture(count: number): THREE.CanvasTexture {
   return getOrCreateTexture(`garage-count-${count}`, 96, 96, (ctx, w, h) => {
     ctx.clearRect(0, 0, w, h);
     roundRectPath(ctx, 8, 8, w - 16, h - 16, 18);
-    ctx.fillStyle = count > 0 ? '#e67e22' : '#64748b';
+    ctx.fillStyle = count > 0 ? '#c97e3e' : '#64748b';
     ctx.fill();
     ctx.lineWidth = 5;
     ctx.strokeStyle = '#ffffff';
@@ -490,7 +590,7 @@ export function getVipBayTexture(activeGlow: boolean): THREE.CanvasTexture {
   return getOrCreateTexture(`vip-bay-${activeGlow ? 'glow' : 'std'}`, 160, 256, (ctx, w, h) => {
     ctx.clearRect(0, 0, w, h);
     roundRectPath(ctx, 10, 10, w - 20, h - 20, 26);
-    ctx.fillStyle = activeGlow ? '#facc15' : '#d4a619';
+    ctx.fillStyle = activeGlow ? '#dfc056' : '#bfa03d';
     ctx.fill();
     ctx.lineWidth = activeGlow ? 10 : 7;
     ctx.strokeStyle = activeGlow ? '#ffffff' : 'rgba(255, 255, 255, 0.9)';

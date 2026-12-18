@@ -9,6 +9,7 @@ import {
   directionToYaw,
   getAmbulanceCountdownTexture,
   getAmbulanceRoofArrowTexture,
+  getBidirectionalArrowTexture,
   getContactShadowTexture,
   getGarageCountTexture,
   getIceCountTexture,
@@ -107,6 +108,24 @@ export const VEHICLE_NATIVE_SPECS: Record<VehicleKind, VehicleDimensions> = {
     arrowW: 0.44,
     arrowL: 0.56,
   },
+  bulldozer: {
+    nativeW: 0.88,
+    nativeH: 0.78,
+    nativeL: 1.84,
+    arrowY: 0.805,
+    arrowZ: 0.22,
+    arrowW: 0.44,
+    arrowL: 0.56,
+  },
+  fireTruck: {
+    nativeW: 0.92,
+    nativeH: 0.86,
+    nativeL: 2.82,
+    arrowY: 0.935,
+    arrowZ: 0.14,
+    arrowW: 0.50,
+    arrowL: 1.18,
+  },
 };
 
 export interface BayScaleSpec {
@@ -128,7 +147,7 @@ export interface VehicleArchetypeParts {
 export function getBayScaleSpec(kind: VehicleKind): BayScaleSpec {
   if (kind === 'coach') return { scaleX: 0.72, scaleY: 0.68, scaleZ: 0.42 };
   if (kind === 'limo') return { scaleX: 0.66, scaleY: 0.62, scaleZ: 0.40 };
-  if (kind === 'bus') return { scaleX: 0.68, scaleY: 0.66, scaleZ: 0.50 };
+  if (kind === 'bus' || kind === 'fireTruck') return { scaleX: 0.68, scaleY: 0.66, scaleZ: 0.50 };
   if (kind === 'van') return { scaleX: 0.62, scaleY: 0.59, scaleZ: 0.44 };
   if (kind === 'ambulance') return { scaleX: 0.58, scaleY: 0.55, scaleZ: 0.42 };
   return { scaleX: 0.56, scaleY: 0.52, scaleZ: 0.40 };
@@ -152,7 +171,7 @@ export function getLotScaleSpec(kind: VehicleKind, cellSize: number): BayScaleSp
     const sz = targetL / native.nativeL;
     return { scaleX: sx, scaleY: (sx + sz) * 0.52, scaleZ: sz };
   }
-  if (kind === 'bus') {
+  if (kind === 'bus' || kind === 'fireTruck') {
     const targetW = cellSize * 0.80;
     const targetL = cellSize * 2.66;
     const sx = targetW / native.nativeW;
@@ -414,6 +433,13 @@ class AssetLibraryImpl {
   private garageTunnelVoidMat!: THREE.MeshBasicMaterial;
   private garageTunnelBevelMat!: THREE.MeshLambertMaterial;
   private contactShadowMat!: THREE.MeshBasicMaterial;
+  private fogCloudMat!: THREE.MeshLambertMaterial;
+  private fogSphereGeo: THREE.SphereGeometry | null = null;
+  private steelDarkMat!: THREE.MeshLambertMaterial;
+  private steelSilverMat!: THREE.MeshLambertMaterial;
+  private whiteStripeMat!: THREE.MeshLambertMaterial;
+  private lightbarRedMat!: THREE.MeshBasicMaterial;
+  private lightbarBlueMat!: THREE.MeshBasicMaterial;
   private pawnGeometry: THREE.BufferGeometry | null = null;
   private suitPawnGeometry: THREE.BufferGeometry | null = null;
   private medicPawnGeometry: THREE.BufferGeometry | null = null;
@@ -709,6 +735,26 @@ class AssetLibraryImpl {
       opacity: 0.54,
       depthWrite: false,
     });
+    this.fogCloudMat = new THREE.MeshLambertMaterial({
+      color: 0x94a3b8,
+      transparent: true,
+      opacity: 0.88,
+    });
+    this.steelDarkMat = new THREE.MeshLambertMaterial({
+      color: 0x2b3442,
+    });
+    this.steelSilverMat = new THREE.MeshLambertMaterial({
+      color: 0xcbd5e1,
+    });
+    this.whiteStripeMat = new THREE.MeshLambertMaterial({
+      color: 0xf8fafc,
+    });
+    this.lightbarRedMat = new THREE.MeshBasicMaterial({
+      color: 0xef4444,
+    });
+    this.lightbarBlueMat = new THREE.MeshBasicMaterial({
+      color: 0x3b82f6,
+    });
   }
 
   private getOrCreateUpgradedToyMaterial(
@@ -827,7 +873,14 @@ class AssetLibraryImpl {
     }
   }
 
-  getBodyPaintMaterial(color: ColorId, mysteryHidden: boolean): THREE.ShaderMaterial {
+  getBodyPaintMaterial(
+    color: ColorId,
+    mysteryHidden: boolean,
+    fogged = false,
+  ): THREE.ShaderMaterial {
+    if (fogged) {
+      return this.getCustomHexPaintMaterial(0x64748b, 'fogged');
+    }
     const key = mysteryHidden ? 'mystery' : color;
     const hit = this.bodyPaintMaterials.get(key);
     if (hit) return hit;
@@ -847,11 +900,30 @@ class AssetLibraryImpl {
     return mat;
   }
 
+  private getCustomHexPaintMaterial(hex: number, keySuffix: string): THREE.ShaderMaterial {
+    const key = `custom:${keySuffix}`;
+    const hit = this.bodyPaintMaterials.get(key);
+    if (hit) return hit;
+    const mat = createStylizedToyMaterial({
+      color: hex,
+      specPower: 20.0,
+      specStrength: 0.44,
+      rimStrength: 0.20,
+      crownLift: 0.08,
+      shadowPower: 1.48,
+      shadowDepth: 0.64,
+      cacheKey: `stylized-custom-${keySuffix}-v1`,
+    });
+    this.bodyPaintMaterials.set(key, mat);
+    return mat;
+  }
+
   /**
    * Lazily extracts and caches canonical `.glb` geometry buckets (`bodyGeo`, `glassGeo`, `trimGeo`)
    * with each mesh's local matrix relative to the template root baked in for GPU instancing.
    */
   getVehicleArchetypeParts(kind: VehicleKind): VehicleArchetypeParts | null {
+    if (kind === 'bulldozer' || kind === 'fireTruck') return null;
     const cached = this.vehicleArchetypeParts.get(kind);
     if (cached) return cached;
 
@@ -1079,6 +1151,8 @@ class AssetLibraryImpl {
     includeShadow?: boolean;
     ambulanceCountdown?: number;
     frozenDepartures?: number;
+    bidirectional?: boolean;
+    fogged?: boolean;
   }): THREE.Group {
     const {
       id,
@@ -1089,6 +1163,8 @@ class AssetLibraryImpl {
       includeShadow = true,
       ambulanceCountdown,
       frozenDepartures = 0,
+      bidirectional = false,
+      fogged = false,
     } = params;
 
     const root = new THREE.Group();
@@ -1098,39 +1174,47 @@ class AssetLibraryImpl {
       vehicleKind: kind,
       vehicleColor: color,
       mysteryHidden,
+      bidirectional,
+      fogged,
       assetSource: `models/${kind}.glb`,
     };
 
-    const template = this.templates.get(kind);
-    const bodyMat = this.getBodyPaintMaterial(color, mysteryHidden);
-    const glass = mysteryHidden ? this.mysteryGlassMat : this.glassMat;
+    const bodyMat = this.getBodyPaintMaterial(color, mysteryHidden, fogged);
+    const glass = mysteryHidden || fogged ? this.mysteryGlassMat : this.glassMat;
 
-    if (template) {
-      const model = template.clone(true);
-      model.name = 'vehicleBody';
-      model.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.castShadow = false;
-          obj.receiveShadow = false;
-          if (Array.isArray(obj.material)) {
-            obj.material = obj.material.map((m) => {
-              if (m.name.startsWith('BodyPaint')) return bodyMat;
-              if (m.name.startsWith('Glass')) return glass;
-              return m;
-            });
-          } else if (obj.material) {
-            if (obj.material.name.startsWith('BodyPaint')) obj.material = bodyMat;
-            else if (obj.material.name.startsWith('Glass')) obj.material = glass;
+    if (kind === 'bulldozer') {
+      root.add(this.buildProceduralBulldozer(fogged, glass));
+    } else if (kind === 'fireTruck') {
+      root.add(this.buildProceduralFireTruck(fogged, glass));
+    } else {
+      const template = this.templates.get(kind);
+      if (template) {
+        const model = template.clone(true);
+        model.name = 'vehicleBody';
+        model.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.castShadow = false;
+            obj.receiveShadow = false;
+            if (Array.isArray(obj.material)) {
+              obj.material = obj.material.map((m) => {
+                if (m.name.startsWith('BodyPaint')) return bodyMat;
+                if (m.name.startsWith('Glass')) return glass;
+                return m;
+              });
+            } else if (obj.material) {
+              if (obj.material.name.startsWith('BodyPaint')) obj.material = bodyMat;
+              else if (obj.material.name.startsWith('Glass')) obj.material = glass;
+            }
           }
-        }
-      });
-      root.add(model);
+        });
+        root.add(model);
+      }
     }
 
     const spec = VEHICLE_NATIVE_SPECS[kind];
 
     // Signature champagne-gold center roof trim stripe for VIP Limos (stands apart from Mystery cars)
-    if (kind === 'limo' && !mysteryHidden) {
+    if (kind === 'limo' && !mysteryHidden && !fogged) {
       const vipTrim = new THREE.Mesh(this.getVipTrimGeometry(), this.vipGoldTrimMat);
       vipTrim.name = 'vipRoofTrim';
       root.add(vipTrim);
@@ -1148,12 +1232,14 @@ class AssetLibraryImpl {
 
     const hasRearRoofBadge = mysteryHidden;
 
-    // Flush directional roof arrow — kept visible on Mystery vehicles too, and smoothly faded on drive-out!
-    if (showArrow) {
-      const isAmbulanceArrow = kind === 'ambulance' && !mysteryHidden;
-      const arrowTex = isAmbulanceArrow
-        ? getAmbulanceRoofArrowTexture()
-        : getRoofArrowTexture(false);
+    // Flush directional roof arrow — hidden while fogged; swaps to ↻ on bidirectional vehicles!
+    if (showArrow && !fogged) {
+      const isAmbulanceArrow = kind === 'ambulance' && !mysteryHidden && !bidirectional;
+      const arrowTex = bidirectional
+        ? getBidirectionalArrowTexture()
+        : isAmbulanceArrow
+          ? getAmbulanceRoofArrowTexture()
+          : getRoofArrowTexture(false);
       const arrowZ = hasRearRoofBadge ? spec.arrowZ - spec.arrowL * 0.14 : spec.arrowZ;
       const arrowY = spec.arrowY + (kind === 'limo' ? 0.004 : 0);
       const arrowMat = new THREE.MeshBasicMaterial({
@@ -1162,12 +1248,22 @@ class AssetLibraryImpl {
         opacity: 1,
         depthWrite: false,
       });
-      const arrowMesh = new THREE.Mesh(this.getRoofArrowGeometry(kind, hasRearRoofBadge), arrowMat);
+      const arrowGeo = bidirectional
+        ? this.getBidirectionalArrowGeometry(kind)
+        : this.getRoofArrowGeometry(kind, hasRearRoofBadge);
+      const arrowMesh = new THREE.Mesh(arrowGeo, arrowMat);
       arrowMesh.name = 'roofArrow';
       arrowMesh.rotation.x = -Math.PI / 2;
       arrowMesh.position.set(0, arrowY, arrowZ);
       arrowMesh.renderOrder = 4;
       root.add(arrowMesh);
+    }
+
+    // Fluffy stylized grey translucent smoke cloud hiding color & arrow while fogged
+    if (fogged) {
+      const cloudGroup = this.createFogCloudGroup(spec);
+      cloudGroup.name = 'fogCloud';
+      root.add(cloudGroup);
     }
 
     // Compact upright '?' badge paired alongside the directional arrow on Mystery vehicles
@@ -1235,13 +1331,25 @@ class AssetLibraryImpl {
       mysteryHidden: boolean;
       ambulanceCountdown?: number;
       frozenDepartures?: number;
+      bidirectional?: boolean;
+      fogged?: boolean;
     },
   ): boolean {
-    const { kind, color, mysteryHidden, ambulanceCountdown, frozenDepartures = 0 } = params;
+    const {
+      kind,
+      color,
+      mysteryHidden,
+      ambulanceCountdown,
+      frozenDepartures = 0,
+      bidirectional = false,
+      fogged = false,
+    } = params;
     if (
       root.userData.vehicleKind !== kind ||
       root.userData.vehicleColor !== color ||
-      Boolean(root.userData.mysteryHidden) !== mysteryHidden
+      Boolean(root.userData.mysteryHidden) !== mysteryHidden ||
+      Boolean(root.userData.bidirectional) !== bidirectional ||
+      Boolean(root.userData.fogged) !== fogged
     ) {
       return false;
     }
@@ -1321,6 +1429,173 @@ class AssetLibraryImpl {
     const geo = new THREE.PlaneGeometry(spec.arrowW, compact ? spec.arrowL * 0.78 : spec.arrowL);
     this.roofArrowGeos.set(key, geo);
     return geo;
+  }
+
+  private getBidirectionalArrowGeometry(kind: VehicleKind): THREE.PlaneGeometry {
+    const key = `${kind}:bidir`;
+    const cached = this.roofArrowGeos.get(key);
+    if (cached) return cached;
+    const spec = VEHICLE_NATIVE_SPECS[kind];
+    const size = Math.max(spec.arrowW * 1.18, 0.54);
+    const geo = new THREE.PlaneGeometry(size, size);
+    this.roofArrowGeos.set(key, geo);
+    return geo;
+  }
+
+  private createFogCloudGroup(spec: VehicleDimensions): THREE.Group {
+    const group = new THREE.Group();
+    if (!this.fogSphereGeo) {
+      this.fogSphereGeo = new THREE.SphereGeometry(0.32, 10, 8);
+    }
+    const puffOffsets: Array<[number, number, number, number]> = [
+      [0, spec.nativeH * 0.62, 0, 1.25],
+      [-spec.nativeW * 0.28, spec.nativeH * 0.50, -spec.nativeL * 0.24, 1.05],
+      [spec.nativeW * 0.28, spec.nativeH * 0.50, -spec.nativeL * 0.20, 1.0],
+      [-spec.nativeW * 0.26, spec.nativeH * 0.52, spec.nativeL * 0.24, 1.05],
+      [spec.nativeW * 0.26, spec.nativeH * 0.48, spec.nativeL * 0.22, 1.0],
+      [0, spec.nativeH * 0.78, -spec.nativeL * 0.14, 0.96],
+      [0, spec.nativeH * 0.74, spec.nativeL * 0.16, 0.98],
+    ];
+    for (const [px, py, pz, s] of puffOffsets) {
+      const puff = new THREE.Mesh(this.fogSphereGeo, this.fogCloudMat);
+      puff.position.set(px, py, pz);
+      puff.scale.set(s * (spec.nativeW / 0.88), s * 0.88, s * Math.min(1.55, spec.nativeL / 1.84));
+      puff.renderOrder = 10;
+      group.add(puff);
+    }
+    return group;
+  }
+
+  private buildProceduralBulldozer(fogged: boolean, glass: THREE.Material): THREE.Group {
+    const group = new THREE.Group();
+    group.name = 'vehicleBody';
+    const yellowMat = fogged
+      ? this.getCustomHexPaintMaterial(0x64748b, 'fogged')
+      : this.getCustomHexPaintMaterial(0xd9a436, 'bulldozer');
+
+    // Left & right dark-steel tracks
+    const trackGeo = new THREE.BoxGeometry(0.18, 0.28, 1.18);
+    for (const sx of [-0.33, 0.33]) {
+      const track = new THREE.Mesh(trackGeo, this.steelDarkMat);
+      track.position.set(sx, 0.14, 0.14);
+      group.add(track);
+    }
+
+    // Lower hull & front engine hood
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.34, 1.16), yellowMat);
+    chassis.position.set(0, 0.28, 0.10);
+    group.add(chassis);
+
+    const hood = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.20, 0.56), yellowMat);
+    hood.position.set(0, 0.50, -0.20);
+    group.add(hood);
+
+    // Exhaust stack
+    const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.28, 8), this.steelDarkMat);
+    stack.position.set(-0.20, 0.68, -0.32);
+    group.add(stack);
+
+    // Enclosed cab & roof (rear half)
+    const cabGlass = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.30, 0.58), glass);
+    cabGlass.position.set(0, 0.60, 0.28);
+    group.add(cabGlass);
+
+    const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.07, 0.66), yellowMat);
+    cabRoof.position.set(0, 0.76, 0.28);
+    group.add(cabRoof);
+
+    // Push arms connecting chassis to front blade
+    const armGeo = new THREE.BoxGeometry(0.09, 0.10, 0.44);
+    for (const sx of [-0.28, 0.28]) {
+      const arm = new THREE.Mesh(armGeo, this.steelDarkMat);
+      arm.position.set(sx, 0.22, -0.58);
+      group.add(arm);
+    }
+
+    // Curved-look dark-steel front dozer blade at -Z
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.38, 0.12), this.steelDarkMat);
+    blade.position.set(0, 0.22, -0.80);
+    blade.rotation.x = 0.20;
+    group.add(blade);
+
+    const bladeEdge = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.07, 0.14), this.steelSilverMat);
+    bladeEdge.position.set(0, 0.06, -0.83);
+    group.add(bladeEdge);
+
+    return group;
+  }
+
+  private buildProceduralFireTruck(fogged: boolean, glass: THREE.Material): THREE.Group {
+    const group = new THREE.Group();
+    group.name = 'vehicleBody';
+    const redMat = fogged
+      ? this.getCustomHexPaintMaterial(0x64748b, 'fogged')
+      : this.getCustomHexPaintMaterial(0xc24242, 'firetruck');
+
+    // Main crimson truck body
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.64, 2.74), redMat);
+    body.position.set(0, 0.44, 0);
+    group.add(body);
+
+    // White stripe wrapping along the body
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.905, 0.11, 2.76), this.whiteStripeMat);
+    stripe.position.set(0, 0.38, 0);
+    group.add(stripe);
+
+    // Front bumper & rear bumper
+    const bumperGeo = new THREE.BoxGeometry(0.92, 0.12, 0.10);
+    const frontBumper = new THREE.Mesh(bumperGeo, this.steelSilverMat);
+    frontBumper.position.set(0, 0.16, -1.36);
+    group.add(frontBumper);
+    const rearBumper = new THREE.Mesh(bumperGeo, this.steelSilverMat);
+    rearBumper.position.set(0, 0.16, 1.36);
+    group.add(rearBumper);
+
+    // Cab windshield & side windows at front (-Z)
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.24, 0.06), glass);
+    windshield.position.set(0, 0.58, -1.36);
+    group.add(windshield);
+    const sideWindows = new THREE.Mesh(new THREE.BoxGeometry(0.90, 0.22, 0.56), glass);
+    sideWindows.position.set(0, 0.58, -0.96);
+    group.add(sideWindows);
+
+    // Wheels
+    const wheelGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.14, 12);
+    wheelGeo.rotateZ(Math.PI / 2);
+    for (const sx of [-0.42, 0.42]) {
+      for (const sz of [-0.90, 0.86]) {
+        const wheel = new THREE.Mesh(wheelGeo, this.steelDarkMat);
+        wheel.position.set(sx, 0.18, sz);
+        group.add(wheel);
+      }
+    }
+
+    // Tiny red/blue lightbar on front cab roof
+    const barBase = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.05, 0.12), this.steelDarkMat);
+    barBase.position.set(0, 0.785, -1.06);
+    group.add(barBase);
+    const barRed = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.07, 0.11), this.lightbarRedMat);
+    barRed.position.set(-0.14, 0.825, -1.06);
+    group.add(barRed);
+    const barBlue = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.07, 0.11), this.lightbarBlueMat);
+    barBlue.position.set(0.14, 0.825, -1.06);
+    group.add(barBlue);
+
+    // Silver/grey roof ladder (two rails + rungs)
+    const railGeo = new THREE.BoxGeometry(0.055, 0.06, 1.88);
+    for (const sx of [-0.22, 0.22]) {
+      const rail = new THREE.Mesh(railGeo, this.steelSilverMat);
+      rail.position.set(sx, 0.81, 0.24);
+      group.add(rail);
+    }
+    const rungGeo = new THREE.BoxGeometry(0.42, 0.035, 0.05);
+    for (let i = 0; i < 8; i++) {
+      const rung = new THREE.Mesh(rungGeo, this.steelSilverMat);
+      rung.position.set(0, 0.81, -0.58 + i * 0.235);
+      group.add(rung);
+    }
+
+    return group;
   }
 
   private getVipTrimGeometry(): THREE.BufferGeometry {

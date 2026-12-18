@@ -529,9 +529,23 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
             showToast('Not enough open bays for that convoy!');
           } else if (evt.reason === 'frozen') {
             showToast('Frozen in ice! Depart full buses to thaw it.');
+          } else if (evt.reason === 'clamped') {
+            showToast('Clamped! Depart more buses to break it free.');
           } else {
             showToast('Blocked! Clear the vehicle ahead first.');
           }
+        } else if (evt.type === 'PIN_BLOCKED') {
+          showToast('Pin blocked — clear a path for the ring!');
+        } else if (evt.type === 'LIFT_TRIGGERED') {
+          showToast('Underground deck raised!');
+        } else if (evt.type === 'CLAMP_RELEASED') {
+          showToast('Clamp released!');
+        } else if (evt.type === 'UTILITY_DISPATCHED') {
+          showToast(
+            evt.kind === 'bulldozer'
+              ? 'Bulldozer smashed a boulder!'
+              : 'Fire truck cleared fog & melted ice!',
+          );
         } else if (evt.type === 'MYSTERY_REVEALED') {
           showToast('Mystery bus revealed!');
         } else if (evt.type === 'BOULDER_SHATTERED') {
@@ -659,6 +673,14 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
     (vehicleId: string) => {
       if (manualPaused) return;
       dispatchAction({ type: 'DISPATCH_VEHICLE', vehicleId });
+    },
+    [dispatchAction, manualPaused],
+  );
+
+  const handlePullPin = useCallback(
+    (pinId: string) => {
+      if (manualPaused) return;
+      dispatchAction({ type: 'PULL_PIN', pinId });
     },
     [dispatchAction, manualPaused],
   );
@@ -935,6 +957,7 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
       getSceneTelemetry: () => sceneTelemetryRef.current?.() ?? null,
       getVehicleScreenPoint: (id: string) => vehicleScreenPointRef.current?.(id) ?? null,
       dispatchVehicle: (id: string) => handleTapVehicle(id),
+      pullPin: (pinId: string) => handlePullPin(pinId),
       dispatchAction: (action: GameAction) => dispatchAction(action),
       undo: () => handleUndo(),
       restart: () => {
@@ -959,6 +982,7 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
     engine,
     hintVehicleId,
     handleTapVehicle,
+    handlePullPin,
     dispatchAction,
     handleUndo,
     startLevel,
@@ -1059,6 +1083,7 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
               graphicsQuality={progress.settings.graphicsQuality}
               hintVehicleId={hintVehicleId}
               onTapVehicle={handleTapVehicle}
+              onPullPin={handlePullPin}
               onUnlockBay={handleUnlockBay}
               onBaysVisuallyBusy={() => showToast('Bays busy — wait for a car to clear!')}
               onGarageCleared={() => showToast('Garage emptied — path unblocked!')}

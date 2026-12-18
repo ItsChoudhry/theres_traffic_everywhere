@@ -2,9 +2,10 @@ use std::collections::HashMap;
 
 use crate::solver::solve_level;
 use crate::types::{
-    BiomeTheme, BlockedBayDefinition, BoosterBudget, ColorId, Difficulty, Direction, FeederArm,
-    FeederGateDefinition, GarageDefinition, GarageVehicleSpec, GridSize, LevelDefinition,
-    PassengerRun, RegionTheme, TrackShape, VehicleDefinition, VehicleKind,
+    BiomeTheme, BlockedBayDefinition, BoosterBudget, ClampBlockerDefinition, ColorId, Difficulty,
+    Direction, FeederArm, FeederGateDefinition, FreeformPose, GarageDefinition, GarageVehicleSpec,
+    GridSize, LevelDefinition, LiftPlatformDefinition, PassengerRun, PullPinDefinition,
+    RegionTheme, TrackShape, VehicleDefinition, VehicleKind,
 };
 use crate::validator::validate_level;
 
@@ -40,7 +41,7 @@ fn loop_capacity_for_shape(track_shape: TrackShape, available_pax: usize) -> usi
     (target.min(available_pax).max(32) / 4) * 4
 }
 
-const STANDARD_COLORS: [ColorId; 9] = [
+const STANDARD_COLORS: [ColorId; 12] = [
     ColorId::Red,
     ColorId::Blue,
     ColorId::Cyan,
@@ -50,6 +51,9 @@ const STANDARD_COLORS: [ColorId; 9] = [
     ColorId::Orange,
     ColorId::Pink,
     ColorId::Teal,
+    ColorId::Brown,
+    ColorId::Navy,
+    ColorId::Lavender,
 ];
 
 /// Deterministic SplitMix64 PRNG for reproducible endless level generation.
@@ -88,7 +92,12 @@ impl SplitMix64 {
 }
 
 fn region_for_order(level_order: u32) -> RegionTheme {
-    let idx = ((level_order.saturating_sub(101)) / 5) % 6;
+    let base = if level_order >= 301 {
+        level_order - 301
+    } else {
+        level_order.saturating_sub(101)
+    };
+    let idx = (base / 5) % 6;
     REGIONS[idx as usize]
 }
 
@@ -210,10 +219,10 @@ fn build_candidate(
     let garage_count = rng.gen_range(0, 3); // 0, 1, or 2 garages
     let mut next_vid = 1usize;
 
-    // Palette of 6-7 active standard colors for this level
+    // Palette of 9-12 active standard colors for this level
     let mut palette = STANDARD_COLORS;
     rng.shuffle(&mut palette);
-    let num_std_colors = rng.gen_range(6, 8); // 6 or 7 standard colors
+    let num_std_colors = rng.gen_range(9, 13); // 9 to 12 standard colors
     let active_colors = &palette[..num_std_colors];
 
     // Place optional garages near perimeter facing inward so spawn cells & exit rays stay clean
@@ -262,6 +271,7 @@ fn build_candidate(
             y: gy,
             exit_direction: gdir,
             pose: None,
+            wide_group: None,
             queue,
         });
     }
@@ -286,15 +296,53 @@ fn build_candidate(
     let mut use_ambulance = rng.gen_range(0, 2) == 0; // 50% include an Ambulance (Medic)
 
     // Pre-generate candidate slots and shuffle them to get organic dense packing
+    // Custom procedural silhouette mask (8 distinct silhouettes + symmetric random cutouts!)
+    let silhouette_kind = rng.gen_range(0, 8);
+    let mid = (grid_dim as f32 - 1.0) * 0.5;
+    let rand_cut_x = rng.gen_range(1, 3) as i32;
+    let rand_cut_y = rng.gen_range(1, 3) as i32;
+    let in_silhouette = |x: u8, y: u8| -> bool {
+        let dx = (x as f32 - mid).abs();
+        let dy = (y as f32 - mid).abs();
+        match silhouette_kind {
+            0 => true,                                  // Full dense rectangle
+            1 => dx + dy <= mid + 2.8,                  // Diamond
+            2 => !(dx < 1.6 && dy < 1.6),               // Hollow courtyard
+            3 => !(dx > mid - 2.2 && dy > mid - 2.2),   // Bold cross (+)
+            4 => dx <= 2.4 + dy * 0.85,                 // Hourglass / bowtie
+            5 => dx >= 0.9 || (y <= 1 || y >= grid_dim - 2), // Twin towers / split avenue
+            6 => !(y < 1 && dx < 1.5) && !(y >= grid_dim - 2 && dx > mid - 2.2), // Shield / heart
+            _ => {
+                // Custom symmetric corner/edge cutout silhouette
+                let ix = x as i32;
+                let iy = y as i32;
+                let d = grid_dim as i32;
+                let in_corner = (ix < rand_cut_x || ix >= d - rand_cut_x)
+                    && (iy < rand_cut_y || iy >= d - rand_cut_y);
+                !in_corner
+            }
+        }
+    };
+
     let mut coords: Vec<(u8, u8)> = Vec::with_capacity((grid_dim as usize) * (grid_dim as usize));
     for y in 0..grid_dim {
         for x in 0..grid_dim {
-            coords.push((x, y));
+            if in_silhouette(x, y) {
+                coords.push((x, y));
+            }
+        }
+    }
+    if coords.len() < 90 {
+        coords.clear();
+        for y in 0..grid_dim {
+            for x in 0..grid_dim {
+                coords.push((x, y));
+            }
         }
     }
 
     // Build vehicles in waves so we get both Depth-0 perimeter exits and Depth >= 1 interior blocks
-    let max_iters = 600;
+    let max_iters = 950;
     for iter in 0..max_iters {
         if placed.len() >= target_lot {
             break;
@@ -331,11 +379,12 @@ fn build_candidate(
         }
 
         let cells = vehicle_cells(x, y, dir, len);
-        // Must not overlap any occupied cell AND must not sit on any earlier item's exit ray
-        if cells
-            .iter()
-            .any(|&(cx, cy)| occupied[cy as usize][cx as usize] || earlier_ray[cy as usize][cx as usize])
-        {
+        // Must stay inside silhouette, not overlap any occupied cell, and not sit on earlier exit rays
+        if cells.iter().any(|&(cx, cy)| {
+            !in_silhouette(cx, cy)
+                || occupied[cy as usize][cx as usize]
+                || earlier_ray[cy as usize][cx as usize]
+        }) {
             continue;
         }
 
@@ -397,7 +446,7 @@ fn build_candidate(
     }
 
     // Assign frozen_departures (2..=4 frozen cars) on non-ambulance vehicles
-    let target_frozen = rng.gen_range(2, 5);
+    let target_frozen = rng.gen_range(4, 7);
     let mut frozen_assigned = 0usize;
     let mut vehicles: Vec<VehicleDefinition> = Vec::with_capacity(placed.len());
 
@@ -420,59 +469,265 @@ fn build_candidate(
             && idx >= 6
             && rng.gen_range(0, 5) == 0
         {
-            frozen_departures = rng.gen_range(3, 9) as u16;
+            frozen_departures = rng.gen_range(5, 13) as u16;
             frozen_assigned += 1;
         }
 
         let ambulance_countdown = if p.kind == VehicleKind::Ambulance {
-            Some(rng.gen_range(12, 21) as u16)
+            Some(rng.gen_range(9, 16) as u16)
         } else {
             None
         };
 
-        *total_color_seats.entry(p.color).or_insert(0) += p.kind.capacity();
-        if p.blocked_by_any {
-            *interior_color_seats.entry(p.color).or_insert(0) += p.kind.capacity();
+        let mut final_kind = p.kind;
+        let mut final_color = p.color;
+        let mut final_mystery = p.mystery;
+        // Convert 1 early standard car into a Bulldozer (utility) or 1 bus into a FireTruck (utility)
+        if final_kind == VehicleKind::Car
+            && !final_mystery
+            && frozen_departures == 0
+            && idx >= 2
+            && idx <= 12
+            && !vehicles.iter().any(|v| v.kind == VehicleKind::Bulldozer)
+            && rng.gen_range(0, 3) == 0
+        {
+            final_kind = VehicleKind::Bulldozer;
+            final_color = ColorId::Yellow;
+        } else if final_kind == VehicleKind::Bus
+            && !final_mystery
+            && frozen_departures == 0
+            && idx >= 3
+            && idx <= 16
+            && !vehicles.iter().any(|v| v.kind == VehicleKind::FireTruck)
+            && rng.gen_range(0, 3) == 0
+        {
+            final_kind = VehicleKind::FireTruck;
+            final_color = ColorId::Red;
+        }
+
+        let bidirectional = !final_kind.is_utility()
+            && !matches!(final_kind, VehicleKind::Ambulance | VehicleKind::Limo)
+            && rng.gen_range(0, 7) == 0;
+
+        if !final_kind.is_utility() {
+            *total_color_seats.entry(final_color).or_insert(0) += final_kind.capacity();
+            if p.blocked_by_any {
+                *interior_color_seats.entry(final_color).or_insert(0) += final_kind.capacity();
+            } else {
+                *depth0_color_seats.entry(final_color).or_insert(0) += final_kind.capacity();
+            }
         } else {
-            *depth0_color_seats.entry(p.color).or_insert(0) += p.kind.capacity();
+            final_mystery = false;
         }
 
         vehicles.push(VehicleDefinition {
             id: format!("v{}", next_vid),
-            kind: p.kind,
-            color: p.color,
+            kind: final_kind,
+            color: final_color,
             x: p.x,
             y: p.y,
             direction: p.dir,
             pose: None,
-            mystery: p.mystery,
+            mystery: final_mystery,
             chain_group: None,
             ambulance_countdown,
             frozen_departures,
+            bidirectional,
+            fogged: false,
         });
         next_vid += 1;
     }
 
-    // Boulder bays (1..=2)
-    let mut blocked_bays = Vec::new();
-    if bay_count == 4 {
-        if rng.gen_range(0, 3) != 0 {
-            blocked_bays.push(BlockedBayDefinition {
-                bay_index: 3,
-                clears_after_departures: rng.gen_range(3, 5) as u16,
+    // Optional fog cluster (4..=6 interior non-mystery, non-utility vehicles)
+    if rng.gen_range(0, 2) == 0 && vehicles.len() >= 18 {
+        let anchor_x = rng.gen_range(3, (grid_dim as usize).saturating_sub(3)) as i32;
+        let anchor_y = rng.gen_range(3, (grid_dim as usize).saturating_sub(3)) as i32;
+        let mut fog_cands: Vec<(i32, usize)> = vehicles
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| {
+                !v.kind.is_utility()
+                    && !v.mystery
+                    && v.ambulance_countdown.is_none()
+                    && v.kind != VehicleKind::Limo
+            })
+            .map(|(i, v)| ((v.x as i32 - anchor_x).abs() + (v.y as i32 - anchor_y).abs(), i))
+            .collect();
+        fog_cands.sort_by_key(|&(d, _)| d);
+        let want_fog = rng.gen_range(4, 7);
+        for (_, vi) in fog_cands.into_iter().take(want_fog) {
+            vehicles[vi].fogged = true;
+        }
+    }
+
+    // Optional multi-car clamp blocker on 2 later vehicles
+    let mut clamps: Vec<ClampBlockerDefinition> = Vec::new();
+    if rng.gen_range(0, 2) == 0 && vehicles.len() >= 22 {
+        let cands: Vec<String> = vehicles
+            .iter()
+            .skip(14)
+            .filter(|v| {
+                !v.kind.is_utility()
+                    && v.ambulance_countdown.is_none()
+                    && v.frozen_departures == 0
+            })
+            .take(2)
+            .map(|v| v.id.clone())
+            .collect();
+        if cands.len() == 2 {
+            clamps.push(ClampBlockerDefinition {
+                id: "clamp_1".to_string(),
+                target_vehicle_ids: cands,
+                remaining_departures: rng.gen_range(6, 11) as u16,
             });
         }
+    }
+
+    // Optional 2-layer lift platform on 2 adjacent early standard vehicles (exact same footprint!)
+    let mut lift_platforms: Vec<LiftPlatformDefinition> = Vec::new();
+    if rng.gen_range(0, 3) == 0 && vehicles.len() >= 20 && active_colors.len() >= 4 {
+        let mut pair: Option<(usize, usize)> = None;
+        'outer: for i in 0..vehicles.len().min(12) {
+            let vi = &vehicles[i];
+            if vi.kind.is_utility() || vi.ambulance_countdown.is_some() || vi.frozen_departures > 0 {
+                continue;
+            }
+            for j in (i + 1)..vehicles.len().min(14) {
+                let vj = &vehicles[j];
+                if vj.kind.is_utility() || vj.ambulance_countdown.is_some() || vj.frozen_departures > 0 {
+                    continue;
+                }
+                let dist = (vi.x as i32 - vj.x as i32).abs() + (vi.y as i32 - vj.y as i32).abs();
+                if dist <= 2 {
+                    pair = Some((i, j));
+                    break 'outer;
+                }
+            }
+        }
+        if let Some((i, j)) = pair {
+            let vi = vehicles[i].clone();
+            let vj = vehicles[j].clone();
+            let mut min_x = grid_dim;
+            let mut max_x = 0u8;
+            let mut min_y = grid_dim;
+            let mut max_y = 0u8;
+            for v in [&vi, &vj] {
+                for (cx, cy) in vehicle_cells(v.x, v.y, v.direction, v.kind.length()) {
+                    min_x = min_x.min(cx);
+                    max_x = max_x.max(cx);
+                    min_y = min_y.min(cy);
+                    max_y = max_y.max(cy);
+                }
+            }
+            let c1 = active_colors[rng.gen_range(0, active_colors.len())];
+            let c2 = active_colors[rng.gen_range(0, active_colors.len())];
+            let h1 = VehicleDefinition {
+                id: "lift1_v1".to_string(),
+                kind: vi.kind,
+                color: c1,
+                x: vi.x,
+                y: vi.y,
+                direction: vi.direction,
+                pose: None,
+                mystery: false,
+                chain_group: None,
+                ambulance_countdown: None,
+                frozen_departures: 0,
+                bidirectional: false,
+                fogged: false,
+            };
+            let h2 = VehicleDefinition {
+                id: "lift1_v2".to_string(),
+                kind: vj.kind,
+                color: c2,
+                x: vj.x,
+                y: vj.y,
+                direction: vj.direction,
+                pose: None,
+                mystery: false,
+                chain_group: None,
+                ambulance_countdown: None,
+                frozen_departures: 0,
+                bidirectional: false,
+                fogged: false,
+            };
+            *total_color_seats.entry(h1.color).or_insert(0) += h1.kind.capacity();
+            *total_color_seats.entry(h2.color).or_insert(0) += h2.kind.capacity();
+            *interior_color_seats.entry(h1.color).or_insert(0) += h1.kind.capacity();
+            *interior_color_seats.entry(h2.color).or_insert(0) += h2.kind.capacity();
+            lift_platforms.push(LiftPlatformDefinition {
+                id: "lift_1".to_string(),
+                x_milli: ((min_x as f32 + (max_x - min_x + 1) as f32 * 0.5) * 1000.0) as i32,
+                y_milli: ((min_y as f32 + (max_y - min_y + 1) as f32 * 0.5) * 1000.0) as i32,
+                width_milli: ((max_x - min_x + 1) as i32) * 1000,
+                height_milli: ((max_y - min_y + 1) as i32) * 1000,
+                top_vehicle_ids: vec![vi.id, vj.id],
+                hidden_vehicles: vec![h1, h2],
+            });
+        }
+    }
+
+    // Optional golden pull-pin in a clear 3-cell edge strip
+    let mut pull_pins: Vec<PullPinDefinition> = Vec::new();
+    if rng.gen_range(0, 3) == 0 {
+        for py in [0u8, grid_dim - 1] {
+            let mut free_run = 0u8;
+            for px in 0..grid_dim {
+                if !occupied[py as usize][px as usize] {
+                    free_run += 1;
+                    if free_run == 3 {
+                        let start_x = px - 2;
+                        let clear_left = (0..start_x).all(|lx| !occupied[py as usize][lx as usize]);
+                        let clear_right = (px + 1..grid_dim).all(|rx| !occupied[py as usize][rx as usize]);
+                        if clear_left || clear_right {
+                            let ang = if clear_left { 180 } else { 0 };
+                            pull_pins.push(PullPinDefinition {
+                                id: "pin_1".to_string(),
+                                pose: FreeformPose {
+                                    x_milli: ((start_x as i32) * 1000) + 1500,
+                                    y_milli: ((py as i32) * 1000) + 500,
+                                    angle_deg: ang,
+                                },
+                                length_milli: 2600,
+                            });
+                            break;
+                        }
+                    }
+                } else {
+                    free_run = 0;
+                }
+            }
+            if !pull_pins.is_empty() {
+                break;
+            }
+        }
+    }
+
+    // Boulder bays (2 on 4-bay -> 2 open; 2..=3 on 5-bay -> 2..=3 open)
+    let mut blocked_bays = Vec::new();
+    if bay_count == 4 {
+        blocked_bays.push(BlockedBayDefinition {
+            bay_index: 2,
+            clears_after_departures: rng.gen_range(6, 10) as u16,
+        });
+        blocked_bays.push(BlockedBayDefinition {
+            bay_index: 3,
+            clears_after_departures: rng.gen_range(12, 17) as u16,
+        });
     } else {
         // bay_count == 5
-        let num_boulders = rng.gen_range(1, 3);
         blocked_bays.push(BlockedBayDefinition {
-            bay_index: 4,
-            clears_after_departures: rng.gen_range(3, 6) as u16,
+            bay_index: 2,
+            clears_after_departures: rng.gen_range(5, 9) as u16,
         });
-        if num_boulders == 2 {
+        blocked_bays.push(BlockedBayDefinition {
+            bay_index: 3,
+            clears_after_departures: rng.gen_range(10, 15) as u16,
+        });
+        if rng.gen_range(0, 3) != 0 {
             blocked_bays.push(BlockedBayDefinition {
-                bay_index: 3,
-                clears_after_departures: rng.gen_range(5, 8) as u16,
+                bay_index: 4,
+                clears_after_departures: rng.gen_range(15, 21) as u16,
             });
         }
     }
@@ -520,30 +775,44 @@ fn build_candidate(
     let main_pax: usize = color_list.iter().map(|&(_, s)| s as usize).sum();
     let loop_capacity = loop_capacity_for_shape(track_shape, main_pax);
 
-    // Interleave runs in chunks of 8 or 16 (exact multiples of 4) starting with interior lock
+    // Interleave runs in chunks of 12-16 starting with a heavy interior-only lock (~loop_capacity)
+    // so the player must dig deeply into the board before matching outer blockers.
     let mut remaining: Vec<(ColorId, u16)> = color_list;
-    if let Some((first_c, first_rem)) = remaining.first_mut() {
-        let chunk = (*first_rem).min(16);
+    let mut front_loaded = 0usize;
+    let front_target = loop_capacity.min(main_pax);
+    for entry in &mut remaining {
+        if front_loaded >= front_target {
+            break;
+        }
+        let d0 = *depth0_color_seats.get(&entry.0).unwrap_or(&0);
+        if d0 > 0 && front_loaded >= 48 {
+            break;
+        }
+        let take = (entry.1 as usize).min(front_target - front_loaded).min(48);
+        let chunk = ((take / 4) * 4) as u16;
         if chunk > 0 {
             passenger_runs.push(PassengerRun {
-                color: *first_c,
+                color: entry.0,
                 count: chunk,
             });
-            *first_rem -= chunk;
+            entry.1 -= chunk;
+            front_loaded += chunk as usize;
         }
     }
     remaining.retain(|&(_, rem)| rem > 0);
-    // Rotate so Depth-0 colors appear next in the circulating loop
-    if remaining.len() > 1 {
-        remaining.rotate_left(1);
-    }
+    // Push depth-0-heavy colors further back by sorting descending interior ratio before interleaving
+    remaining.sort_by_key(|&(c, _)| {
+        let d0 = *depth0_color_seats.get(&c).unwrap_or(&0);
+        let intr = *interior_color_seats.get(&c).unwrap_or(&0);
+        (d0, std::cmp::Reverse(intr), c)
+    });
 
     while !remaining.is_empty() {
         for entry in &mut remaining {
             if entry.1 == 0 {
                 continue;
             }
-            let chunk = entry.1.min(16);
+            let chunk = entry.1.min(32);
             passenger_runs.push(PassengerRun {
                 color: entry.0,
                 count: chunk,
@@ -572,6 +841,9 @@ fn build_candidate(
         walls: Vec::new(),
         vehicles,
         garages,
+        pull_pins,
+        lift_platforms,
+        clamps,
         passenger_runs,
         boosters: BoosterBudget {
             extra_bay: max_extra_bays as u8,
@@ -723,6 +995,8 @@ fn curated_fallback_level(level_order: u32, entropy_seed: Option<u64>) -> LevelD
             chain_group: None,
             ambulance_countdown: amb_cd,
             frozen_departures: frozen,
+            bidirectional: false,
+            fogged: false,
         });
     }
 
@@ -741,6 +1015,7 @@ fn curated_fallback_level(level_order: u32, entropy_seed: Option<u64>) -> LevelD
         y: gy,
         exit_direction: gdir,
         pose: None,
+        wide_group: None,
         queue: vec![
             GarageVehicleSpec {
                 id: "v39".to_string(),
@@ -822,6 +1097,9 @@ fn curated_fallback_level(level_order: u32, entropy_seed: Option<u64>) -> LevelD
         walls: Vec::new(),
         vehicles,
         garages,
+        pull_pins: Vec::new(),
+        lift_platforms: Vec::new(),
+        clamps: Vec::new(),
         passenger_runs,
         boosters: BoosterBudget {
             extra_bay: max_extra_bays as u8,

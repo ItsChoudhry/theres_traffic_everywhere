@@ -58,6 +58,7 @@ import {
 import {
   angleDegToYaw,
   directionToYaw,
+  getClampCountTexture,
   getSeatPillTexture,
   vehicleForwardXZ,
 } from './palette3d';
@@ -159,6 +160,38 @@ interface SquashPopAnim {
   strength: number;
 }
 
+interface PinPullAnim {
+  mesh: THREE.Group;
+  startPos: THREE.Vector3;
+  dir: THREE.Vector3;
+  elapsed: number;
+  duration: number;
+}
+
+interface PinShakeAnim {
+  pinId: string;
+  origin: THREE.Vector3;
+  dir: THREE.Vector3;
+  elapsed: number;
+  duration: number;
+}
+
+interface LiftRiseAnim {
+  vehicleId: string;
+  startY: number;
+  elapsed: number;
+  duration: number;
+}
+
+interface UtilityDriveAnim {
+  mesh: THREE.Group;
+  startPos: THREE.Vector3;
+  dir: THREE.Vector3;
+  elapsed: number;
+  duration: number;
+  smokeTimer: number;
+}
+
 export interface SceneDebugSnapshot {
   assetsReady: boolean;
   trackShape: TrackShape;
@@ -202,6 +235,7 @@ export type SceneSyncKind = 'level' | 'action' | 'undo';
 
 export interface SceneCallbacks {
   onTapVehicle: (vehicleId: string) => void;
+  onPullPin?: (pinId: string) => void;
   onUnlockBay?: () => void;
   onBaysVisuallyBusy?: () => void;
   onGarageCleared?: (garageId: string) => void;
@@ -220,7 +254,11 @@ export class BusSceneController {
   private readonly tapHitPoint = new THREE.Vector3();
 
   private readonly wallsGroup = new THREE.Group();
+  private readonly liftPlatformsGroup = new THREE.Group();
   private readonly chainsGroup = new THREE.Group();
+  private readonly wideCanopiesGroup = new THREE.Group();
+  private readonly pullPinsGroup = new THREE.Group();
+  private readonly clampsGroup = new THREE.Group();
   private readonly lotGroup = new THREE.Group();
   private readonly lotInstancedRenderer = new LotInstancedRenderer();
   private readonly bayVehiclesGroup = new THREE.Group();
@@ -253,6 +291,21 @@ export class BusSceneController {
   private chainLinkGeo: THREE.TorusGeometry | null = null;
   private readonly lotGarageMeshes = new Map<string, THREE.Group>();
   private readonly lotGarageCounts = new Map<string, number>();
+  private readonly pullPinMeshes = new Map<
+    string,
+    { group: THREE.Group; basePos: THREE.Vector3; sig: string }
+  >();
+  private wideCanopySig = '';
+  private liftPlatformsSig = '';
+  private clampsSig = '';
+  private pinGoldMat: THREE.MeshLambertMaterial | null = null;
+  private liftPadMat: THREE.MeshLambertMaterial | null = null;
+  private liftBorderMat: THREE.MeshLambertMaterial | null = null;
+  private canopyBeamMat: THREE.MeshLambertMaterial | null = null;
+  private canopyCapMat: THREE.MeshLambertMaterial | null = null;
+  private clampHubMat: THREE.MeshLambertMaterial | null = null;
+  private clampArmMat: THREE.MeshLambertMaterial | null = null;
+  private readonly clampBadgeMaterials = new Map<number, THREE.SpriteMaterial>();
   private wallsLevelId: string | null = null;
   private readonly stagingBays = new Map<string, StagingBayVisual>();
   private readonly visualBayByVehicleId = new Map<string, number>();
@@ -269,6 +322,10 @@ export class BusSceneController {
   private readonly activePops: SquashPopAnim[] = [];
   private readonly activeGarageEmerges: GarageEmergeAnim[] = [];
   private readonly activeGarageRetires: GarageRetireAnim[] = [];
+  private readonly activePinPulls: PinPullAnim[] = [];
+  private readonly activePinShakes: PinShakeAnim[] = [];
+  private readonly activeLiftRises: LiftRiseAnim[] = [];
+  private readonly activeUtilityDrives: UtilityDriveAnim[] = [];
   private nextDriveSeq = 1;
 
   private engine: PuzzleEngine | null = null;
@@ -327,7 +384,11 @@ export class BusSceneController {
     setupStudioLighting(this.scene);
 
     this.scene.add(this.wallsGroup);
+    this.scene.add(this.liftPlatformsGroup);
     this.scene.add(this.chainsGroup);
+    this.scene.add(this.wideCanopiesGroup);
+    this.scene.add(this.pullPinsGroup);
+    this.scene.add(this.clampsGroup);
     this.scene.add(this.lotGroup);
     this.scene.add(this.lotInstancedRenderer.group);
     this.scene.add(this.bayVehiclesGroup);
@@ -683,7 +744,7 @@ export class BusSceneController {
         !isUndo &&
         prevState.moveCount === nextState.moveCount &&
         events.length > 0 &&
-        events.every((e) => e.type === 'VEHICLE_BLOCKED'),
+        events.every((e) => e.type === 'VEHICLE_BLOCKED' || e.type === 'PIN_BLOCKED'),
     );
 
     // Pure blocked tap: trigger move->bump->return directly on existing lot mesh without rebuilding meshes or touching crowd!
@@ -698,9 +759,15 @@ export class BusSceneController {
               blockerVehicleId: evt.blockedByVehicleId,
               blockReason: evt.reason,
               maxFreeCells:
-                evt.reason === 'insufficient_bays' || evt.reason === 'frozen' ? 0 : 99,
+                evt.reason === 'insufficient_bays' ||
+                evt.reason === 'frozen' ||
+                evt.reason === 'clamped'
+                  ? 0
+                  : 99,
             });
           }
+        } else if (evt.type === 'PIN_BLOCKED') {
+          this.triggerPinShake(evt.pinId, prevState);
         }
       }
       this.currentState = nextState;
@@ -730,6 +797,7 @@ export class BusSceneController {
 
     const poppedIds = new Set<string>();
     const garageSpawnByVehicle = new Map<string, string>();
+    const liftSpawnIds = new Set<string>();
 
     if (prevState && !isLevelChange && !isUndo) {
       const cellSize = this.computeCellSize(prevState.grid);
@@ -750,7 +818,11 @@ export class BusSceneController {
               blockerVehicleId: evt.blockedByVehicleId,
               blockReason: evt.reason,
               maxFreeCells:
-                evt.reason === 'insufficient_bays' || evt.reason === 'frozen' ? 0 : 99,
+                evt.reason === 'insufficient_bays' ||
+                evt.reason === 'frozen' ||
+                evt.reason === 'clamped'
+                  ? 0
+                  : 99,
             });
           }
         } else if (evt.type === 'VEHICLE_DISPATCHED') {
@@ -817,6 +889,52 @@ export class BusSceneController {
           const gatePt = spline.getPointAt(0.21);
           this.vfx.spawnConfettiBurst(new THREE.Vector3(gatePt.x, 0.55, gatePt.z), 'orange');
           soundEngine.playGateOpen();
+        } else if (evt.type === 'PIN_PULLED') {
+          this.spawnPinPullAnimation(evt.pinId, prevState);
+          soundEngine.playGateOpen();
+        } else if (evt.type === 'PIN_BLOCKED') {
+          this.triggerPinShake(evt.pinId, prevState);
+        } else if (evt.type === 'LIFT_TRIGGERED') {
+          const lift = prevState.liftPlatforms?.find((item) => item.id === evt.liftId);
+          if (lift) {
+            const center = this.freeformPoseToWorld(
+              { xMilli: lift.xMilli, yMilli: lift.yMilli, angleDeg: 0 },
+              prevState.grid,
+            );
+            this.vfx.spawnConfettiBurst(new THREE.Vector3(center.x, 0.25, center.z), 'yellow');
+            this.vfx.spawnExhaustPuff(new THREE.Vector3(center.x - 0.35, 0.12, center.z));
+            this.vfx.spawnExhaustPuff(new THREE.Vector3(center.x + 0.35, 0.12, center.z));
+          }
+          soundEngine.playGarageSpawn();
+          for (const spawned of evt.vehicles) {
+            liftSpawnIds.add(spawned.id);
+          }
+        } else if (evt.type === 'CLAMP_CRACKED') {
+          soundEngine.playBoulderCrack(0, evt.remainingDepartures);
+        } else if (evt.type === 'CLAMP_RELEASED') {
+          const clamp = prevState.clamps?.find((item) => item.id === evt.clampId);
+          if (clamp) {
+            const centroid = this.computeClampCentroid(clamp.targetVehicleIds, prevState);
+            if (centroid) {
+              this.vfx.spawnConfettiBurst(new THREE.Vector3(centroid.x, 0.72, centroid.z), 'orange');
+            }
+          }
+          soundEngine.playBoulderShatter(0);
+        } else if (evt.type === 'FOG_CLEARED') {
+          poppedIds.add(evt.vehicleId);
+          const clearedV = nextState.vehicles.find((item) => item.id === evt.vehicleId);
+          if (clearedV) {
+            const p = this.vehicleCenterToWorld(clearedV, nextState.grid);
+            this.vfx.spawnExhaustPuff(new THREE.Vector3(p.x - 0.25, 0.38, p.z));
+            this.vfx.spawnExhaustPuff(new THREE.Vector3(p.x + 0.25, 0.38, p.z));
+            this.vfx.spawnConfettiBurst(new THREE.Vector3(p.x, 0.42, p.z), 'cyan');
+          }
+        } else if (evt.type === 'UTILITY_DISPATCHED') {
+          const utilV = prevState.vehicles.find((item) => item.id === evt.vehicleId);
+          if (utilV) {
+            this.spawnUtilityDriveOff(utilV, prevState.grid, cellSize);
+            soundEngine.playDispatch(utilV.kind);
+          }
         }
       }
 
@@ -1008,11 +1126,25 @@ export class BusSceneController {
     }
 
     const transientExcludeIds =
-      poppedIds.size > 0 || garageSpawnByVehicle.size > 0
-        ? new Set<string>([...poppedIds, ...garageSpawnByVehicle.keys()])
+      poppedIds.size > 0 || garageSpawnByVehicle.size > 0 || liftSpawnIds.size > 0
+        ? new Set<string>([...poppedIds, ...garageSpawnByVehicle.keys(), ...liftSpawnIds])
         : undefined;
     this.syncLotIncremental(nextState, isLevelChange || isUndo, transientExcludeIds);
     this.syncStaticBaysIncremental(nextState);
+
+    // Smooth upward rise animation for underground lift deck vehicles
+    for (const vehicleId of liftSpawnIds) {
+      const mesh = this.lotVehicleMeshes.get(vehicleId);
+      if (mesh) {
+        mesh.position.y = -0.6;
+        this.activeLiftRises.push({
+          vehicleId,
+          startY: -0.6,
+          elapsed: 0,
+          duration: 0.38,
+        });
+      }
+    }
 
     // Smooth garage roll-out emergence animation (gated until exit cell is clear of driving vehicles!)
     const emergeCellSize = this.computeCellSize(nextState.grid);
@@ -1081,6 +1213,17 @@ export class BusSceneController {
     this.seatPillMaterials.clear();
     this.chainMat?.dispose();
     this.chainLinkGeo?.dispose();
+    this.pinGoldMat?.dispose();
+    this.liftPadMat?.dispose();
+    this.liftBorderMat?.dispose();
+    this.canopyBeamMat?.dispose();
+    this.canopyCapMat?.dispose();
+    this.clampHubMat?.dispose();
+    this.clampArmMat?.dispose();
+    for (const mat of this.clampBadgeMaterials.values()) {
+      mat.dispose();
+    }
+    this.clampBadgeMaterials.clear();
     if (this.hintRingMesh) {
       this.hintRingMesh.geometry.dispose();
       const mat = this.hintRingMesh.material as THREE.MeshBasicMaterial;
@@ -1151,7 +1294,7 @@ export class BusSceneController {
   private vehicleVisualSig(v: VehicleState, grid: GridSize): string {
     const pos = this.vehicleCenterToWorld(v, grid);
     const yaw = this.vehicleYaw(v);
-    return `${v.kind}|${v.color}|${v.mystery && !v.revealed ? 1 : 0}|${v.ambulanceCountdown ?? -1}|${v.frozenDepartures ?? 0}|${pos.x.toFixed(3)},${pos.z.toFixed(3)}|${yaw.toFixed(3)}`;
+    return `${v.kind}|${v.color}|${v.mystery && !v.revealed ? 1 : 0}|${v.ambulanceCountdown ?? -1}|${v.frozenDepartures ?? 0}|${v.bidirectional ? 1 : 0}|${v.fogged ? 1 : 0}|${pos.x.toFixed(3)},${pos.z.toFixed(3)}|${yaw.toFixed(3)}`;
   }
 
   private setVehicleBodyCastShadow(root: THREE.Group, castShadow: boolean): void {
@@ -1175,6 +1318,9 @@ export class BusSceneController {
     for (const e of this.activeGarageEmerges) {
       if (e.vehicleId === vehicleId) return true;
     }
+    for (const r of this.activeLiftRises) {
+      if (r.vehicleId === vehicleId) return true;
+    }
     for (const p of this.activePops) {
       if (
         p.mesh.userData?.vehicleId === vehicleId &&
@@ -1191,6 +1337,10 @@ export class BusSceneController {
       (v.frozenDepartures ?? 0) > 0 ||
       v.ambulanceCountdown !== undefined ||
       v.kind === 'limo' ||
+      v.kind === 'bulldozer' ||
+      v.kind === 'fireTruck' ||
+      Boolean(v.bidirectional) ||
+      Boolean(v.fogged) ||
       this.isVehicleAnimatingInLot(v.id, extraExcludeIds)
     ) {
       return false;
@@ -1200,7 +1350,7 @@ export class BusSceneController {
 
   private applyGraphicsQualitySettings(): void {
     const dpr = window.devicePixelRatio || 1;
-    const pixelRatio = this.graphicsQuality === 'low' ? 1.0 : Math.min(dpr, 1.5);
+    const pixelRatio = this.graphicsQuality === 'low' ? 1.0 : Math.min(dpr, 2.5);
     this.renderer.setPixelRatio(pixelRatio);
     (
       assetLibrary as unknown as { setRetroLowMode?: (v: boolean) => void }
@@ -1332,11 +1482,19 @@ export class BusSceneController {
 
     if (forceFullRebuild) {
       this.clearGroup(this.lotGroup);
+      this.clearGroup(this.wideCanopiesGroup);
+      this.clearGroup(this.liftPlatformsGroup);
+      this.clearGroup(this.pullPinsGroup);
+      this.clearGroup(this.clampsGroup);
       this.clearInstancedVehicles();
       this.lotVehicleMeshes.clear();
       this.lotVehicleSignatures.clear();
       this.lotGarageMeshes.clear();
       this.lotGarageCounts.clear();
+      this.pullPinMeshes.clear();
+      this.wideCanopySig = '';
+      this.liftPlatformsSig = '';
+      this.clampsSig = '';
     }
 
     // 2. Garages: diff by id and update count badge texture in-place
@@ -1432,6 +1590,8 @@ export class BusSceneController {
             mysteryHidden: v.mystery && !v.revealed,
             ambulanceCountdown: v.ambulanceCountdown,
             frozenDepartures: v.frozenDepartures ?? 0,
+            bidirectional: v.bidirectional,
+            fogged: v.fogged,
           });
           if (updatedInPlace) {
             const s = getLotScaleSpec(v.kind, cellSize);
@@ -1456,6 +1616,8 @@ export class BusSceneController {
             directionYaw: yaw,
             ambulanceCountdown: v.ambulanceCountdown,
             frozenDepartures: v.frozenDepartures ?? 0,
+            bidirectional: v.bidirectional,
+            fogged: v.fogged,
           });
           this.setVehicleBodyCastShadow(mesh, false);
           const s = getLotScaleSpec(v.kind, cellSize);
@@ -1522,7 +1684,7 @@ export class BusSceneController {
       this.clearGroup(this.chainsGroup);
       if (chainBuckets.size > 0) {
         if (!this.chainMat) {
-          this.chainMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
+          this.chainMat = new THREE.MeshLambertMaterial({ color: 0xd4a442 });
         }
         if (!this.chainLinkGeo) {
           this.chainLinkGeo = new THREE.TorusGeometry(0.13, 0.045, 8, 12);
@@ -1545,6 +1707,10 @@ export class BusSceneController {
         }
       }
     }
+    this.syncWideGarageCanopies(state, cellSize);
+    this.syncLiftPlatforms(state, cellSize);
+    this.syncPullPins(state, cellSize);
+    this.syncClamps(state, cellSize);
   }
 
   private syncStaticBaysIncremental(
@@ -2497,6 +2663,75 @@ export class BusSceneController {
       }
     }
 
+    // 5b. Pull-pin slide-outs & blocked shakes
+    for (let i = this.activePinPulls.length - 1; i >= 0; i--) {
+      const anim = this.activePinPulls[i];
+      anim.elapsed += dt;
+      const t = Math.min(1, anim.elapsed / anim.duration);
+      const eased = t * t * (3 - 2 * t);
+      anim.mesh.position.copy(anim.startPos).addScaledVector(anim.dir, eased * 3.8);
+      if (t > 0.65) {
+        const s = Math.max(0.001, 1 - (t - 0.65) / 0.35);
+        anim.mesh.scale.setScalar(s);
+      }
+      if (t >= 1) {
+        this.animGroup.remove(anim.mesh);
+        this.activePinPulls.splice(i, 1);
+      }
+    }
+    for (let i = this.activePinShakes.length - 1; i >= 0; i--) {
+      const shake = this.activePinShakes[i];
+      const entry = this.pullPinMeshes.get(shake.pinId);
+      shake.elapsed += dt;
+      const t = Math.min(1, shake.elapsed / shake.duration);
+      if (entry) {
+        const amp = (1 - t) * 0.14 * Math.sin(t * Math.PI * 5);
+        entry.group.position.copy(shake.origin).addScaledVector(shake.dir, amp);
+      }
+      if (t >= 1) {
+        if (entry) entry.group.position.copy(shake.origin);
+        this.activePinShakes.splice(i, 1);
+      }
+    }
+
+    // 5c. Underground lift platform vehicle rise-ups
+    for (let i = this.activeLiftRises.length - 1; i >= 0; i--) {
+      const rise = this.activeLiftRises[i];
+      const mesh = this.lotVehicleMeshes.get(rise.vehicleId);
+      rise.elapsed += dt;
+      const t = Math.min(1, rise.elapsed / rise.duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      if (mesh) {
+        mesh.position.y = rise.startY * (1 - eased);
+      }
+      if (t >= 1) {
+        if (mesh) mesh.position.y = 0;
+        this.activeLiftRises.splice(i, 1);
+      }
+    }
+
+    // 5d. Utility vehicles (bulldozer / fire truck) driving straight off-board without a bay
+    for (let i = this.activeUtilityDrives.length - 1; i >= 0; i--) {
+      const anim = this.activeUtilityDrives[i];
+      anim.elapsed += dt;
+      const t = Math.min(1, anim.elapsed / anim.duration);
+      const eased = t * t * (1.4 - 0.4 * t);
+      anim.mesh.position.copy(anim.startPos).addScaledVector(anim.dir, eased * 13.5);
+      const arrow = anim.mesh.getObjectByName('roofArrow') as THREE.Mesh | undefined;
+      if (arrow?.material instanceof THREE.MeshBasicMaterial) {
+        arrow.material.opacity = Math.max(0, 1 - t * 3.5);
+      }
+      anim.smokeTimer += dt;
+      if (anim.smokeTimer >= 0.06 && t < 0.85) {
+        anim.smokeTimer = 0;
+        this.vfx.spawnExhaustPuff(anim.mesh.position);
+      }
+      if (t >= 1) {
+        this.animGroup.remove(anim.mesh);
+        this.activeUtilityDrives.splice(i, 1);
+      }
+    }
+
     // 6. Notify App once all driving, boarding, departing, and garage animations have cleanly settled.
     // On 'lost', treat off-apron held vehicles (waitingAtApron) as settled so loss modals don't stall 15s.
     const isLost = this.currentState?.status === 'lost';
@@ -2508,6 +2743,9 @@ export class BusSceneController {
       this.stagingBays.size > 0 ||
       this.activeGarageEmerges.length > 0 ||
       this.activeGarageRetires.length > 0 ||
+      this.activePinPulls.length > 0 ||
+      this.activeLiftRises.length > 0 ||
+      this.activeUtilityDrives.length > 0 ||
       Boolean(this.crowd?.hasActiveBoarding());
 
     if (isBusy) {
@@ -2620,6 +2858,13 @@ export class BusSceneController {
       }
     }
 
+    // Check interactive pull pins before vehicles (generous OBB around rod & pull-ring)
+    const pinId = this.pickPullPinAnalytical();
+    if (pinId) {
+      this.callbacks.onPullPin?.(pinId);
+      return;
+    }
+
     // Fast analytical 2D OBB picking against horizontal plane (avoids traversing ~1M GLB triangles!)
     const primaryVid = this.pickLotVehicleAnalytical();
 
@@ -2645,7 +2890,10 @@ export class BusSceneController {
       // Frozen vehicles still route to Rust so players see the frozen feedback instead of "Bays busy".
       if (this.currentState && this.getFreeVisualBayCount() <= 0) {
         const v = this.currentState.vehicles.find((item) => item.id === selectedVid);
-        if (v && (v.frozenDepartures ?? 0) > 0) {
+        if (
+          v &&
+          ((v.frozenDepartures ?? 0) > 0 || v.kind === 'bulldozer' || v.kind === 'fireTruck')
+        ) {
           this.callbacks.onTapVehicle(selectedVid);
           return;
         }
@@ -2938,11 +3186,25 @@ export class BusSceneController {
       this.animGroup.remove(ret.mesh);
     }
     this.activeGarageRetires.length = 0;
+    for (const anim of this.activePinPulls) {
+      this.animGroup.remove(anim.mesh);
+    }
+    this.activePinPulls.length = 0;
+    this.activePinShakes.length = 0;
+    this.activeLiftRises.length = 0;
+    for (const anim of this.activeUtilityDrives) {
+      this.animGroup.remove(anim.mesh);
+    }
+    this.activeUtilityDrives.length = 0;
     this.deferredStaticVehicles.clear();
     this.clearInstancedVehicles();
     this.lotGarageMeshes.clear();
     this.lotGarageCounts.clear();
     this.lotVehicleSignatures.clear();
+    this.pullPinMeshes.clear();
+    this.wideCanopySig = '';
+    this.liftPlatformsSig = '';
+    this.clampsSig = '';
 
     // 1. Reconcile staging/boarding bay visuals (crowd.resetFromState clears boarding requests)
     for (const [vid, staging] of Array.from(this.stagingBays.entries())) {
@@ -3109,6 +3371,18 @@ export class BusSceneController {
     this.activePops.length = 0;
     this.activeGarageEmerges.length = 0;
     this.activeGarageRetires.length = 0;
+    this.activePinPulls.length = 0;
+    this.activePinShakes.length = 0;
+    this.activeLiftRises.length = 0;
+    this.activeUtilityDrives.length = 0;
+    this.pullPinMeshes.clear();
+    this.wideCanopySig = '';
+    this.liftPlatformsSig = '';
+    this.clampsSig = '';
+    this.clearGroup(this.wideCanopiesGroup);
+    this.clearGroup(this.liftPlatformsGroup);
+    this.clearGroup(this.pullPinsGroup);
+    this.clearGroup(this.clampsGroup);
     this.hadTurnAnims = false;
     this.idleSettleTimer = 0;
     this.vfx.clear();
@@ -3124,5 +3398,420 @@ export class BusSceneController {
     while (group.children.length > 0) {
       group.remove(group.children[0]);
     }
+  }
+
+  private getClampBadgeMaterial(count: number): THREE.SpriteMaterial {
+    const cached = this.clampBadgeMaterials.get(count);
+    if (cached) return cached;
+    const mat = new THREE.SpriteMaterial({
+      map: getClampCountTexture(count),
+      transparent: true,
+      depthTest: false,
+    });
+    this.clampBadgeMaterials.set(count, mat);
+    return mat;
+  }
+
+  private syncWideGarageCanopies(state: GameState, cellSize: number): void {
+    const buckets = new Map<string, GarageState[]>();
+    for (const g of state.garages) {
+      if (g.queue.length <= 0 || !g.wideGroup) continue;
+      const list = buckets.get(g.wideGroup) ?? [];
+      list.push(g);
+      buckets.set(g.wideGroup, list);
+    }
+
+    const sigParts: string[] = [];
+    for (const [groupKey, list] of buckets.entries()) {
+      if (list.length < 2) continue;
+      sigParts.push(`${groupKey}:${list.map((g) => g.id).sort().join(',')}`);
+    }
+    const nextSig = `${sigParts.sort().join('|')}|${cellSize.toFixed(4)}`;
+    if (nextSig === this.wideCanopySig) return;
+    this.wideCanopySig = nextSig;
+    this.clearGroup(this.wideCanopiesGroup);
+    if (sigParts.length === 0) return;
+
+    if (!this.canopyBeamMat) {
+      this.canopyBeamMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+    }
+    if (!this.canopyCapMat) {
+      this.canopyCapMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
+    }
+
+    for (const list of buckets.values()) {
+      if (list.length < 2) continue;
+      const positions = list.map((g) =>
+        g.pose
+          ? this.freeformPoseToWorld(g.pose, state.grid)
+          : this.gridCellToWorld(g.x, g.y, state.grid),
+      );
+      let a = positions[0];
+      let b = positions[1];
+      let maxDistSq = a.distanceToSquared(b);
+      for (let i = 0; i < positions.length; i++) {
+        for (let j = i + 1; j < positions.length; j++) {
+          const dSq = positions[i].distanceToSquared(positions[j]);
+          if (dSq > maxDistSq) {
+            maxDistSq = dSq;
+            a = positions[i];
+            b = positions[j];
+          }
+        }
+      }
+      const span = Math.sqrt(maxDistSq) + cellSize * 0.94;
+      const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
+      const angle = Math.atan2(b.z - a.z, b.x - a.x);
+      const roofY = cellSize * 0.88 * 0.88;
+      const depth = cellSize * 0.92;
+      const beamH = cellSize * 0.16;
+
+      const canopy = new THREE.Group();
+      canopy.position.set(mid.x, roofY, mid.z);
+      canopy.rotation.y = -angle;
+
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(span, beamH, depth), this.canopyBeamMat);
+      canopy.add(beam);
+
+      const cap = new THREE.Mesh(
+        new THREE.CylinderGeometry(depth * 0.24, depth * 0.34, span * 0.98, 12),
+        this.canopyCapMat,
+      );
+      cap.rotation.z = Math.PI / 2;
+      cap.scale.set(0.38, 1, 1);
+      cap.position.y = beamH * 0.62;
+      canopy.add(cap);
+
+      this.wideCanopiesGroup.add(canopy);
+    }
+  }
+
+  private syncLiftPlatforms(state: GameState, cellSize: number): void {
+    const activeLifts = (state.liftPlatforms ?? []).filter((l) => l.hiddenVehicles.length > 0);
+    const nextSig = `${activeLifts
+      .map((l) => `${l.id}:${l.xMilli},${l.yMilli},${l.widthMilli},${l.heightMilli}`)
+      .join('|')}|${cellSize.toFixed(4)}`;
+    if (nextSig === this.liftPlatformsSig) return;
+    this.liftPlatformsSig = nextSig;
+    this.clearGroup(this.liftPlatformsGroup);
+    if (activeLifts.length === 0) return;
+
+    if (!this.liftPadMat) {
+      this.liftPadMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+    }
+    if (!this.liftBorderMat) {
+      this.liftBorderMat = new THREE.MeshLambertMaterial({ color: 0xd4a442 });
+    }
+
+    for (const lift of activeLifts) {
+      const center = this.freeformPoseToWorld(
+        { xMilli: lift.xMilli, yMilli: lift.yMilli, angleDeg: 0 },
+        state.grid,
+      );
+      const w = (lift.widthMilli / 1000) * cellSize;
+      const h = (lift.heightMilli / 1000) * cellSize;
+      const borderT = Math.max(0.055, cellSize * 0.09);
+
+      const group = new THREE.Group();
+      group.position.set(center.x, 0.015, center.z);
+
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(w, 0.02, h), this.liftPadMat);
+      pad.receiveShadow = true;
+      group.add(pad);
+
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(w + borderT, 0.036, borderT), this.liftBorderMat);
+      topBar.position.set(0, 0.012, -h / 2);
+      group.add(topBar);
+      const botBar = new THREE.Mesh(new THREE.BoxGeometry(w + borderT, 0.036, borderT), this.liftBorderMat);
+      botBar.position.set(0, 0.012, h / 2);
+      group.add(botBar);
+      const leftBar = new THREE.Mesh(new THREE.BoxGeometry(borderT, 0.036, h), this.liftBorderMat);
+      leftBar.position.set(-w / 2, 0.012, 0);
+      group.add(leftBar);
+      const rightBar = new THREE.Mesh(new THREE.BoxGeometry(borderT, 0.036, h), this.liftBorderMat);
+      rightBar.position.set(w / 2, 0.012, 0);
+      group.add(rightBar);
+
+      this.liftPlatformsGroup.add(group);
+    }
+  }
+
+  private syncPullPins(state: GameState, cellSize: number): void {
+    const pins = state.pullPins ?? [];
+    const activeIds = new Set<string>();
+    if (pins.length > 0 && !this.pinGoldMat) {
+      this.pinGoldMat = new THREE.MeshLambertMaterial({ color: 0xd4a442 });
+    }
+
+    for (const pin of pins) {
+      activeIds.add(pin.id);
+      const sig = `${pin.pose.xMilli},${pin.pose.yMilli},${pin.pose.angleDeg},${pin.lengthMilli}|${cellSize.toFixed(4)}`;
+      const existing = this.pullPinMeshes.get(pin.id);
+      if (existing && existing.sig === sig) continue;
+      if (existing) {
+        this.pullPinsGroup.remove(existing.group);
+        this.pullPinMeshes.delete(pin.id);
+      }
+
+      const lenWorld = (pin.lengthMilli / 1000) * cellSize;
+      const rodRadius = cellSize * 0.11;
+      const group = new THREE.Group();
+      group.name = `pullPin_${pin.id}`;
+      group.userData.pinId = pin.id;
+
+      const rod = new THREE.Mesh(
+        new THREE.CylinderGeometry(rodRadius, rodRadius, lenWorld, 12),
+        this.pinGoldMat!,
+      );
+      rod.rotation.x = Math.PI / 2;
+      group.add(rod);
+
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(rodRadius * 1.15, 10, 8), this.pinGoldMat!);
+      cap.position.set(0, 0, lenWorld / 2);
+      group.add(cap);
+
+      const ringRadius = cellSize * 0.25;
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(ringRadius, cellSize * 0.065, 10, 20),
+        this.pinGoldMat!,
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(0, 0, -lenWorld / 2 - ringRadius * 0.72);
+      group.add(ring);
+
+      const basePos = this.freeformPoseToWorld(pin.pose, state.grid);
+      basePos.y = Math.max(0.24, cellSize * 0.34);
+      group.position.copy(basePos);
+      group.rotation.y = angleDegToYaw(pin.pose.angleDeg);
+
+      this.pullPinsGroup.add(group);
+      this.pullPinMeshes.set(pin.id, { group, basePos: basePos.clone(), sig });
+    }
+
+    for (const [id, entry] of this.pullPinMeshes.entries()) {
+      if (!activeIds.has(id)) {
+        this.pullPinsGroup.remove(entry.group);
+        this.pullPinMeshes.delete(id);
+      }
+    }
+  }
+
+  private pickPullPinAnalytical(): string | null {
+    const pins = this.currentState?.pullPins;
+    if (!this.currentState || !pins || pins.length === 0) return null;
+    const hit = this.raycaster.ray.intersectPlane(this.tapPlane, this.tapHitPoint);
+    if (!hit) return null;
+
+    const cellSize = this.computeCellSize(this.currentState.grid);
+    let bestId: string | null = null;
+    let bestNormDistSq = Number.POSITIVE_INFINITY;
+
+    for (const pin of pins) {
+      const center = this.freeformPoseToWorld(pin.pose, this.currentState.grid);
+      const yaw = angleDegToYaw(pin.pose.angleDeg);
+      const dx = hit.x - center.x;
+      const dz = hit.z - center.z;
+      const cos = Math.cos(-yaw);
+      const sin = Math.sin(-yaw);
+      const localX = dx * cos - dz * sin;
+      const localZ = dx * sin + dz * cos;
+
+      const halfW = 0.42 * cellSize;
+      const halfL = ((pin.lengthMilli / 1000) * 0.5 + 0.48) * cellSize;
+      if (Math.abs(localX) <= halfW && Math.abs(localZ) <= halfL) {
+        const nx = localX / halfW;
+        const nz = localZ / halfL;
+        const normDistSq = nx * nx + nz * nz;
+        if (normDistSq < bestNormDistSq) {
+          bestNormDistSq = normDistSq;
+          bestId = pin.id;
+        }
+      }
+    }
+    return bestId;
+  }
+
+  private spawnPinPullAnimation(pinId: string, prevState: GameState): void {
+    const pin = prevState.pullPins?.find((p) => p.id === pinId);
+    const entry = this.pullPinMeshes.get(pinId);
+    if (!pin) return;
+
+    const fwd = vehicleForwardXZ('E', pin.pose);
+    const dir = new THREE.Vector3(fwd.dx, 0, fwd.dz).normalize();
+    const center = this.freeformPoseToWorld(pin.pose, prevState.grid);
+    center.y = Math.max(0.24, this.computeCellSize(prevState.grid) * 0.34);
+
+    if (entry) {
+      this.pullPinsGroup.remove(entry.group);
+      this.pullPinMeshes.delete(pinId);
+      entry.group.position.copy(entry.basePos);
+      this.animGroup.add(entry.group);
+      this.activePinPulls.push({
+        mesh: entry.group,
+        startPos: entry.basePos.clone(),
+        dir,
+        elapsed: 0,
+        duration: 0.32,
+      });
+    }
+    this.vfx.spawnExhaustPuff(center);
+    this.vfx.spawnConfettiBurst(center, 'yellow');
+  }
+
+  private triggerPinShake(pinId: string, state: GameState): void {
+    soundEngine.playBlocked('obstacle');
+    const pin = state.pullPins?.find((p) => p.id === pinId);
+    const entry = this.pullPinMeshes.get(pinId);
+    if (!pin || !entry) return;
+
+    const fwd = vehicleForwardXZ('E', pin.pose);
+    const dir = new THREE.Vector3(fwd.dx, 0, fwd.dz).normalize();
+    const existingIdx = this.activePinShakes.findIndex((s) => s.pinId === pinId);
+    if (existingIdx >= 0) {
+      this.activePinShakes.splice(existingIdx, 1);
+    }
+    this.activePinShakes.push({
+      pinId,
+      origin: entry.basePos.clone(),
+      dir,
+      elapsed: 0,
+      duration: 0.26,
+    });
+  }
+
+  private computeClampCentroid(targetVehicleIds: string[], state: GameState): THREE.Vector3 | null {
+    const sum = new THREE.Vector3();
+    let count = 0;
+    for (const vid of targetVehicleIds) {
+      const v = state.vehicles.find((item) => item.id === vid);
+      if (!v) continue;
+      sum.add(this.vehicleCenterToWorld(v, state.grid));
+      count += 1;
+    }
+    return count > 0 ? sum.divideScalar(count) : null;
+  }
+
+  private syncClamps(state: GameState, cellSize: number): void {
+    const activeClamps = (state.clamps ?? []).filter((c) => c.remainingDepartures > 0);
+    const sigParts: string[] = [];
+    for (const c of activeClamps) {
+      sigParts.push(`${c.id}:${c.remainingDepartures}:${c.targetVehicleIds.join(',')}`);
+    }
+    const nextSig = `${sigParts.join('|')}|${cellSize.toFixed(4)}`;
+    if (nextSig === this.clampsSig) return;
+    this.clampsSig = nextSig;
+    this.clearGroup(this.clampsGroup);
+    if (activeClamps.length === 0) return;
+
+    if (!this.clampHubMat) {
+      this.clampHubMat = new THREE.MeshLambertMaterial({ color: 0xd46a3a });
+    }
+    if (!this.clampArmMat) {
+      this.clampArmMat = new THREE.MeshLambertMaterial({ color: 0xb5532a });
+    }
+
+    for (const clamp of activeClamps) {
+      const targets: THREE.Vector3[] = [];
+      for (const vid of clamp.targetVehicleIds) {
+        const v = state.vehicles.find((item) => item.id === vid);
+        if (v) targets.push(this.vehicleCenterToWorld(v, state.grid));
+      }
+      if (targets.length === 0) continue;
+
+      const centroid = new THREE.Vector3();
+      for (const t of targets) centroid.add(t);
+      centroid.divideScalar(targets.length);
+      const hubY = Math.max(0.68, cellSize * 0.96);
+
+      const group = new THREE.Group();
+      const hub = new THREE.Mesh(
+        new THREE.SphereGeometry(cellSize * 0.28, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.65),
+        this.clampHubMat,
+      );
+      hub.position.set(centroid.x, hubY, centroid.z);
+      group.add(hub);
+
+      const hubBase = new THREE.Mesh(
+        new THREE.CylinderGeometry(cellSize * 0.30, cellSize * 0.32, cellSize * 0.08, 12),
+        this.clampArmMat,
+      );
+      hubBase.position.set(centroid.x, hubY - cellSize * 0.02, centroid.z);
+      group.add(hubBase);
+
+      for (const t of targets) {
+        const targetY = Math.max(0.50, cellSize * 0.68);
+        const start = new THREE.Vector3(centroid.x, hubY, centroid.z);
+        const end = new THREE.Vector3(t.x, targetY, t.z);
+        const dist = start.distanceTo(end);
+        if (dist > 0.05) {
+          const arm = new THREE.Mesh(
+            new THREE.CylinderGeometry(cellSize * 0.065, cellSize * 0.065, dist, 8),
+            this.clampArmMat,
+          );
+          arm.position.copy(start).lerp(end, 0.5);
+          arm.quaternion.setFromUnitVectors(
+            new THREE.Vector3(0, 1, 0),
+            new THREE.Vector3().subVectors(end, start).normalize(),
+          );
+          group.add(arm);
+        }
+        const collar = new THREE.Mesh(
+          new THREE.TorusGeometry(cellSize * 0.20, cellSize * 0.048, 8, 14),
+          this.clampHubMat,
+        );
+        collar.rotation.x = Math.PI / 2;
+        collar.position.set(t.x, targetY, t.z);
+        group.add(collar);
+      }
+
+      const badge = new THREE.Sprite(this.getClampBadgeMaterial(clamp.remainingDepartures));
+      badge.scale.set(0.54, 0.54, 1);
+      badge.position.set(centroid.x, hubY + cellSize * 0.58, centroid.z);
+      badge.renderOrder = 26;
+      group.add(badge);
+
+      this.clampsGroup.add(group);
+    }
+  }
+
+  private spawnUtilityDriveOff(v: VehicleState, grid: GridSize, cellSize: number): void {
+    let mesh = this.lotVehicleMeshes.get(v.id) ?? null;
+    if (mesh) {
+      this.lotGroup.remove(mesh);
+      this.lotVehicleMeshes.delete(v.id);
+      this.lotVehicleSignatures.delete(v.id);
+      mesh.visible = true;
+    } else {
+      if (this.lotInstancedRenderer.hasVehicle(v.id)) {
+        this.hideInstancedVehicle(v.id);
+      }
+      const yaw = this.vehicleYaw(v);
+      mesh = assetLibrary.createVehicleInstance({
+        id: v.id,
+        kind: v.kind,
+        color: v.color,
+        mysteryHidden: false,
+        showArrow: true,
+        directionYaw: yaw,
+        bidirectional: v.bidirectional,
+        fogged: false,
+      });
+      const s = getLotScaleSpec(v.kind, cellSize);
+      mesh.scale.set(s.scaleX, s.scaleY, s.scaleZ);
+      mesh.position.copy(this.vehicleCenterToWorld(v, grid));
+      mesh.rotation.y = yaw;
+    }
+
+    const fwd = vehicleForwardXZ(v.direction, v.pose);
+    const dir = new THREE.Vector3(fwd.dx, 0, fwd.dz).normalize();
+    this.animGroup.add(mesh);
+    this.activeUtilityDrives.push({
+      mesh,
+      startPos: mesh.position.clone(),
+      dir,
+      elapsed: 0,
+      duration: 0.45,
+      smokeTimer: 0,
+    });
   }
 }

@@ -68,10 +68,10 @@ export const REGION_DEFINITIONS: Record<RegionThemeId, RegionDefinition> = {
     plazaTileHex: '#cbd5e1',
     lotFloorHex: '#64748b',
     skyBgHex: '#dbeafe',
-    curbTintHex: '#f87171',
+    curbTintHex: '#d68181',
     boulderHex: '#78716c',
     garageWallHex: '#f1f5f9',
-    garageTrimHex: '#dc2626',
+    garageTrimHex: '#c25151',
     modelPaths: buildModelPaths('east_asia'),
   },
   south_asia: {
@@ -85,10 +85,10 @@ export const REGION_DEFINITIONS: Record<RegionThemeId, RegionDefinition> = {
     plazaTileHex: '#fde68a',
     lotFloorHex: '#78716c',
     skyBgHex: '#e0f2fe',
-    curbTintHex: '#f59e0b',
+    curbTintHex: '#d49a4a',
     boulderHex: '#a8a29e',
     garageWallHex: '#fffbeb',
-    garageTrimHex: '#d97706',
+    garageTrimHex: '#c27f3a',
     modelPaths: buildModelPaths('south_asia'),
   },
   middle_east: {
@@ -102,10 +102,10 @@ export const REGION_DEFINITIONS: Record<RegionThemeId, RegionDefinition> = {
     plazaTileHex: '#e6d5b8',
     lotFloorHex: '#8c7a6b',
     skyBgHex: '#bae6fd',
-    curbTintHex: '#0ea5e9',
+    curbTintHex: '#4b9ec2',
     boulderHex: '#b49a78',
     garageWallHex: '#faf3e3',
-    garageTrimHex: '#0284c7',
+    garageTrimHex: '#3c7fa6',
     modelPaths: buildModelPaths('middle_east'),
   },
   africa: {
@@ -119,10 +119,10 @@ export const REGION_DEFINITIONS: Record<RegionThemeId, RegionDefinition> = {
     plazaTileHex: '#d9f99d',
     lotFloorHex: '#71717a',
     skyBgHex: '#fef9c3',
-    curbTintHex: '#eab308',
+    curbTintHex: '#cfb04a',
     boulderHex: '#9a7b5c',
     garageWallHex: '#fefce8',
-    garageTrimHex: '#15803d',
+    garageTrimHex: '#467d58',
     modelPaths: buildModelPaths('africa'),
   },
   latin_america: {
@@ -136,10 +136,10 @@ export const REGION_DEFINITIONS: Record<RegionThemeId, RegionDefinition> = {
     plazaTileHex: '#fbcfe8',
     lotFloorHex: '#6b7280',
     skyBgHex: '#e0f2fe',
-    curbTintHex: '#ec4899',
+    curbTintHex: '#cc709e',
     boulderHex: '#8b7e74',
     garageWallHex: '#fdf2f8',
-    garageTrimHex: '#7c3aed',
+    garageTrimHex: '#7d59b8',
     modelPaths: buildModelPaths('latin_america'),
   },
   america: {
@@ -153,21 +153,25 @@ export const REGION_DEFINITIONS: Record<RegionThemeId, RegionDefinition> = {
     plazaTileHex: '#cbd5e1',
     lotFloorHex: '#64748b',
     skyBgHex: '#dbeafe',
-    curbTintHex: '#3b82f6',
+    curbTintHex: '#5c8bc9',
     boulderHex: '#78716c',
     garageWallHex: '#f8fafc',
-    garageTrimHex: '#2563eb',
+    garageTrimHex: '#486fb5',
     modelPaths: buildModelPaths('america'),
   },
 };
 
 /**
  * Returns the rotating World Tour region for a given 1-based campaign level order.
- * Levels 1–100 follow 3 tour rounds of 5–6 level legs; levels 101+ cycle infinitely every 5 levels.
+ * Levels 1–100 follow 3 tour rounds of 5–6 level legs; levels 101–300 rotate every 10 levels;
+ * levels 301+ cycle infinitely every 5 levels.
  */
 export function getRegionForLevelOrder(order: number): RegionThemeId {
+  if (order >= 301) {
+    return REGION_ORDER[Math.floor((order - 301) / 5) % REGION_ORDER.length];
+  }
   if (order >= 101) {
-    return REGION_ORDER[Math.floor((order - 101) / 5) % REGION_ORDER.length];
+    return REGION_ORDER[Math.floor((order - 101) / 10) % REGION_ORDER.length];
   }
   if (order <= 5) return 'east_asia';
   if (order <= 11) return 'south_asia';

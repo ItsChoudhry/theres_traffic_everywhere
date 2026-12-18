@@ -5,10 +5,32 @@ use crate::obb::{
     Obb2D,
 };
 use crate::types::{
-    BaySlot, BlockReason, ColorId, Direction, FeederGateState, GameAction, GameState, GameStatus,
-    GarageState, GridPoint, GridSize, LevelDefinition, LossReason, MoveResult, ParkedVehicle,
-    SimulationEvent, VehicleState,
+    BaySlot, BlockReason, ClampBlockerState, ColorId, Direction, FeederGateState, GameAction,
+    GameState, GameStatus, GarageState, GridPoint, GridSize, LevelDefinition, LiftPlatformState,
+    LossReason, MoveResult, ParkedVehicle, PullPinState, SimulationEvent, VehicleDefinition,
+    VehicleKind, VehicleState,
 };
+
+pub(crate) fn vehicle_state_from_def(v: &VehicleDefinition) -> VehicleState {
+    VehicleState {
+        id: v.id.clone(),
+        kind: v.kind,
+        color: v.color,
+        length: v.kind.length(),
+        capacity: v.kind.capacity(),
+        x: v.x,
+        y: v.y,
+        direction: v.direction,
+        pose: v.pose.map(normalize_pose),
+        mystery: v.mystery,
+        revealed: !v.mystery,
+        chain_group: v.chain_group.clone(),
+        ambulance_countdown: v.ambulance_countdown,
+        frozen_departures: v.frozen_departures,
+        bidirectional: v.bidirectional,
+        fogged: v.fogged,
+    }
+}
 
 /// Build the initial deterministic runtime state from a level definition.
 pub fn init_level(level: &LevelDefinition) -> GameState {
@@ -49,26 +71,7 @@ pub fn init_level(level: &LevelDefinition) -> GameState {
         }
     }
 
-    let vehicles: Vec<VehicleState> = level
-        .vehicles
-        .iter()
-        .map(|v| VehicleState {
-            id: v.id.clone(),
-            kind: v.kind,
-            color: v.color,
-            length: v.kind.length(),
-            capacity: v.kind.capacity(),
-            x: v.x,
-            y: v.y,
-            direction: v.direction,
-            pose: v.pose.map(normalize_pose),
-            mystery: v.mystery,
-            revealed: !v.mystery,
-            chain_group: v.chain_group.clone(),
-            ambulance_countdown: v.ambulance_countdown,
-            frozen_departures: v.frozen_departures,
-        })
-        .collect();
+    let vehicles: Vec<VehicleState> = level.vehicles.iter().map(vehicle_state_from_def).collect();
 
     let garages: Vec<GarageState> = level
         .garages
@@ -79,8 +82,28 @@ pub fn init_level(level: &LevelDefinition) -> GameState {
             y: g.y,
             exit_direction: g.exit_direction,
             pose: g.pose.map(normalize_pose),
+            wide_group: g.wide_group.clone(),
             queue: g.queue.clone(),
         })
+        .collect();
+
+    let pull_pins: Vec<PullPinState> = level
+        .pull_pins
+        .iter()
+        .map(|p| PullPinState {
+            id: p.id.clone(),
+            pose: normalize_pose(p.pose),
+            length_milli: p.length_milli,
+        })
+        .collect();
+
+    let lift_platforms: Vec<LiftPlatformState> = level.lift_platforms.clone();
+
+    let clamps: Vec<ClampBlockerState> = level
+        .clamps
+        .iter()
+        .filter(|c| c.remaining_departures > 0)
+        .cloned()
         .collect();
 
     let mut state = GameState {
@@ -90,6 +113,9 @@ pub fn init_level(level: &LevelDefinition) -> GameState {
         walls: level.walls.clone(),
         vehicles,
         garages,
+        pull_pins,
+        lift_platforms,
+        clamps,
         vip_bay: None,
         bays,
         max_extra_bays: level.max_extra_bays,
@@ -128,7 +154,56 @@ pub fn apply_action(current: &GameState, action: &GameAction) -> MoveResult {
         GameAction::UseAirLift { vehicle_id } => handle_air_lift(current, vehicle_id),
         GameAction::UseVipLift { vehicle_id } => handle_vip_lift(current, vehicle_id),
         GameAction::UseShuffle { seed } => handle_shuffle(current, *seed),
+        GameAction::PullPin { pin_id } => handle_pull_pin(current, pin_id),
     }
+}
+
+pub(crate) fn is_vehicle_clamped(state: &GameState, vehicle_id: &str) -> bool {
+    state.clamps.iter().any(|c| {
+        c.remaining_departures > 0 && c.target_vehicle_ids.iter().any(|id| id == vehicle_id)
+    })
+}
+
+/// Returns true if `pin`'s own forward swept OBB (along `pose.angle_deg`) clears all obstacles.
+pub fn is_pin_pullable(state: &GameState, pin: &PullPinState) -> bool {
+    let mover = Obb2D::from_pin(pin);
+    for v in &state.vehicles {
+        if swept_obb_hit_distance(&mover, &Obb2D::from_vehicle(v)).is_some() {
+            return false;
+        }
+    }
+    for &w in &state.walls {
+        if swept_obb_hit_distance(&mover, &Obb2D::from_grid_cell(w)).is_some() {
+            return false;
+        }
+    }
+    for g in &state.garages {
+        if swept_obb_hit_distance(&mover, &Obb2D::from_garage(g)).is_some() {
+            return false;
+        }
+    }
+    for other in &state.pull_pins {
+        if other.id == pin.id {
+            continue;
+        }
+        if swept_obb_hit_distance(&mover, &Obb2D::from_pin(other)).is_some() {
+            return false;
+        }
+    }
+    true
+}
+
+/// Returns IDs of every pull-pin whose forward exit ray is currently completely clear.
+pub fn get_pullable_pin_ids(state: &GameState) -> Vec<String> {
+    if state.status != GameStatus::Playing {
+        return Vec::new();
+    }
+    state
+        .pull_pins
+        .iter()
+        .filter(|p| is_pin_pullable(state, p))
+        .map(|p| p.id.clone())
+        .collect()
 }
 
 /// Returns IDs of every lot vehicle that can currently be legally dispatched.
@@ -141,9 +216,12 @@ pub fn get_unblocked_vehicle_ids(state: &GameState) -> Vec<String> {
 
     for vehicle in &state.vehicles {
         let group = collect_dispatch_group(state, &vehicle.id);
+        let is_utility = group.len() == 1 && group[0].kind.is_utility();
         if group.is_empty()
-            || group.len() > empty_bays
-            || group.iter().any(|m| m.frozen_departures > 0)
+            || (!is_utility && group.len() > empty_bays)
+            || group
+                .iter()
+                .any(|m| m.frozen_departures > 0 || is_vehicle_clamped(state, &m.id))
         {
             continue;
         }
@@ -223,8 +301,23 @@ fn handle_dispatch(current: &GameState, vehicle_id: &str) -> MoveResult {
         };
     }
 
+    if let Some(clamped_member) = group.iter().find(|m| is_vehicle_clamped(current, &m.id)) {
+        return MoveResult {
+            state: current.clone(),
+            events: vec![SimulationEvent::VehicleBlocked {
+                vehicle_id: clamped_member.id.clone(),
+                blocked_by_cell: None,
+                blocked_by_vehicle_id: None,
+                clear_distance_milli: Some(0),
+                reason: BlockReason::Clamped,
+            }],
+            changed: false,
+        };
+    }
+
+    let is_utility = group.len() == 1 && group[0].kind.is_utility();
     let empty_bays = count_empty_bays(&current.bays);
-    if empty_bays < group.len() {
+    if !is_utility && empty_bays < group.len() {
         return MoveResult {
             state: current.clone(),
             events: vec![SimulationEvent::VehicleBlocked {
@@ -260,13 +353,95 @@ fn handle_dispatch(current: &GameState, vehicle_id: &str) -> MoveResult {
     let mut vacated_cells = Vec::new();
     let mut vacated_obbs = Vec::new();
 
+    if is_utility {
+        let vid = &exit_order[0];
+        let idx = next
+            .vehicles
+            .iter()
+            .position(|v| &v.id == vid)
+            .expect("validated vehicle must exist");
+        let mut vehicle = next.vehicles.remove(idx);
+        if vehicle.fogged {
+            vehicle.fogged = false;
+            events.push(SimulationEvent::FogCleared {
+                vehicle_id: vehicle.id.clone(),
+            });
+        }
+        vacated_cells.extend(vehicle.cells());
+        vacated_obbs.push(Obb2D::from_vehicle(&vehicle));
+
+        next.move_count += 1;
+        tick_ambulance_countdowns(&mut next, &mut events);
+
+        let affected_count = match vehicle.kind {
+            VehicleKind::Bulldozer => {
+                if let Some(bay_index) = next
+                    .bays
+                    .iter()
+                    .position(|b| matches!(b, BaySlot::Boulder { .. }))
+                {
+                    next.bays[bay_index] = BaySlot::Empty;
+                    events.push(SimulationEvent::BoulderShattered { bay_index });
+                    1
+                } else {
+                    0
+                }
+            }
+            VehicleKind::FireTruck => {
+                let mut cleared_fog = 0usize;
+                for v in &mut next.vehicles {
+                    if v.fogged {
+                        v.fogged = false;
+                        cleared_fog += 1;
+                        events.push(SimulationEvent::FogCleared {
+                            vehicle_id: v.id.clone(),
+                        });
+                    }
+                }
+                let mut thawed = 0usize;
+                for v in &mut next.vehicles {
+                    if v.frozen_departures > 0 {
+                        v.frozen_departures -= 1;
+                        thawed += 1;
+                        events.push(SimulationEvent::VehicleThawed {
+                            vehicle_id: v.id.clone(),
+                            remaining_departures: v.frozen_departures,
+                        });
+                    }
+                }
+                cleared_fog + thawed
+            }
+            _ => 0,
+        };
+
+        events.push(SimulationEvent::UtilityDispatched {
+            vehicle_id: vehicle.id,
+            kind: vehicle.kind,
+            affected_count,
+        });
+
+        settle_board(&mut next, &vacated_cells, &vacated_obbs, &mut events);
+
+        return MoveResult {
+            state: next,
+            events,
+            changed: true,
+        };
+    }
+
     for vid in &exit_order {
         let idx = next
             .vehicles
             .iter()
             .position(|v| &v.id == vid)
             .expect("validated vehicle must exist");
-        let vehicle = next.vehicles.remove(idx);
+        let mut vehicle = next.vehicles.remove(idx);
+        if vehicle.fogged {
+            vehicle.fogged = false;
+            events.push(SimulationEvent::FogCleared {
+                vehicle_id: vehicle.id.clone(),
+            });
+        }
         vacated_cells.extend(vehicle.cells());
         vacated_obbs.push(Obb2D::from_vehicle(&vehicle));
 
@@ -292,6 +467,39 @@ fn handle_dispatch(current: &GameState, vehicle_id: &str) -> MoveResult {
     tick_ambulance_countdowns(&mut next, &mut events);
 
     settle_board(&mut next, &vacated_cells, &vacated_obbs, &mut events);
+
+    MoveResult {
+        state: next,
+        events,
+        changed: true,
+    }
+}
+
+fn handle_pull_pin(current: &GameState, pin_id: &str) -> MoveResult {
+    if current.status != GameStatus::Playing {
+        return unchanged(current);
+    }
+    let Some(pin_idx) = current.pull_pins.iter().position(|p| p.id == pin_id) else {
+        return unchanged(current);
+    };
+    if !is_pin_pullable(current, &current.pull_pins[pin_idx]) {
+        return MoveResult {
+            state: current.clone(),
+            events: vec![SimulationEvent::PinBlocked {
+                pin_id: pin_id.to_string(),
+            }],
+            changed: false,
+        };
+    }
+
+    let mut next = current.clone();
+    next.pull_pins.remove(pin_idx);
+    next.move_count += 1;
+    let mut events = vec![SimulationEvent::PinPulled {
+        pin_id: pin_id.to_string(),
+    }];
+    tick_ambulance_countdowns(&mut next, &mut events);
+    settle_board(&mut next, &[], &[], &mut events);
 
     MoveResult {
         state: next,
@@ -648,9 +856,73 @@ fn settle_board(
     let mut all_vac_cells = vacated_cells.to_vec();
     let mut all_vac_obbs = vacated_obbs.to_vec();
     spawn_ready_garages(state, &mut all_vac_cells, &mut all_vac_obbs, events);
+    clear_nearby_fog(state, &all_vac_obbs, events);
+    trigger_ready_lifts(state, events);
     reveal_mystery_vehicles(state, &all_vac_cells, &all_vac_obbs, events);
     resolve_boarding_cascade(state, events);
     evaluate_terminal_status(state, events);
+}
+
+fn clear_nearby_fog(
+    state: &mut GameState,
+    vacated_obbs: &[Obb2D],
+    events: &mut Vec<SimulationEvent>,
+) {
+    if vacated_obbs.is_empty() {
+        return;
+    }
+    const MAX_DIST_SQ: f64 = 2.4 * 2.4;
+    for v in &mut state.vehicles {
+        if !v.fogged {
+            continue;
+        }
+        let v_obb = Obb2D::from_vehicle(v);
+        let near = vacated_obbs.iter().any(|vo| {
+            let dx = v_obb.cx - vo.cx;
+            let dy = v_obb.cy - vo.cy;
+            dx * dx + dy * dy <= MAX_DIST_SQ
+        });
+        if near {
+            v.fogged = false;
+            events.push(SimulationEvent::FogCleared {
+                vehicle_id: v.id.clone(),
+            });
+        }
+    }
+}
+
+fn trigger_ready_lifts(state: &mut GameState, events: &mut Vec<SimulationEvent>) {
+    if state.lift_platforms.is_empty() {
+        return;
+    }
+    let mut kept = Vec::with_capacity(state.lift_platforms.len());
+    let mut newly_spawned: Vec<VehicleState> = Vec::new();
+    let platforms = std::mem::take(&mut state.lift_platforms);
+
+    for lift in platforms {
+        let ready = !lift.hidden_vehicles.is_empty()
+            && !lift
+                .top_vehicle_ids
+                .iter()
+                .any(|tid| state.vehicles.iter().any(|v| &v.id == tid));
+        if ready {
+            let vehicles: Vec<VehicleState> = lift
+                .hidden_vehicles
+                .iter()
+                .map(vehicle_state_from_def)
+                .collect();
+            events.push(SimulationEvent::LiftTriggered {
+                lift_id: lift.id,
+                vehicles: vehicles.clone(),
+            });
+            newly_spawned.extend(vehicles);
+        } else {
+            kept.push(lift);
+        }
+    }
+
+    state.lift_platforms = kept;
+    state.vehicles.extend(newly_spawned);
 }
 
 fn tick_ambulance_countdowns(state: &mut GameState, events: &mut Vec<SimulationEvent>) {
@@ -741,6 +1013,8 @@ fn spawn_ready_garages(
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 }
             } else {
                 let Some(anchor) = garage_spawn_anchor(
@@ -767,6 +1041,8 @@ fn spawn_ready_garages(
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 }
             };
 
@@ -784,12 +1060,26 @@ fn spawn_ready_garages(
                     .garages
                     .iter()
                     .any(|g| obb_overlap(&cand_obb, &Obb2D::from_garage(g), 0.03));
-                !hits_veh && !hits_wall && !hits_gar
+                let hits_pin = state
+                    .pull_pins
+                    .iter()
+                    .any(|p| obb_overlap(&cand_obb, &Obb2D::from_pin(p), 0.03));
+                !hits_veh && !hits_wall && !hits_gar && !hits_pin
             } else {
-                candidate
+                let cells_free = candidate
                     .cells()
                     .iter()
-                    .all(|cell| !occupied.contains_key(cell))
+                    .all(|cell| !occupied.contains_key(cell));
+                let pins_free = if state.pull_pins.is_empty() {
+                    true
+                } else {
+                    let cand_obb = Obb2D::from_vehicle(&candidate);
+                    !state
+                        .pull_pins
+                        .iter()
+                        .any(|p| obb_overlap(&cand_obb, &Obb2D::from_pin(p), 0.03))
+                };
+                cells_free && pins_free
             };
 
             if clear {
@@ -843,6 +1133,7 @@ fn reveal_mystery_vehicles(
         let vehicle = &state.vehicles[idx];
         // A mystery (?) vehicle ONLY reveals when it is completely unblocked and ready to drive into a bay!
         let unblocked = vehicle.frozen_departures == 0
+            && !is_vehicle_clamped(state, &vehicle.id)
             && first_blocker_for_vehicle(state, vehicle, &occupied, &HashSet::new()).is_none();
 
         if unblocked {
@@ -1039,6 +1330,24 @@ fn tick_boulders_on_departure(state: &mut GameState, events: &mut Vec<Simulation
             });
         }
     }
+
+    // Crack/release any active clamp blockers on each vehicle departure!
+    if !state.clamps.is_empty() {
+        let mut kept_clamps = Vec::with_capacity(state.clamps.len());
+        for mut clamp in std::mem::take(&mut state.clamps) {
+            if clamp.remaining_departures <= 1 {
+                events.push(SimulationEvent::ClampReleased { clamp_id: clamp.id });
+            } else {
+                clamp.remaining_departures -= 1;
+                events.push(SimulationEvent::ClampCracked {
+                    clamp_id: clamp.id.clone(),
+                    remaining_departures: clamp.remaining_departures,
+                });
+                kept_clamps.push(clamp);
+            }
+        }
+        state.clamps = kept_clamps;
+    }
 }
 
 fn evaluate_terminal_status(state: &mut GameState, events: &mut Vec<SimulationEvent>) {
@@ -1049,11 +1358,10 @@ fn evaluate_terminal_status(state: &mut GameState, events: &mut Vec<SimulationEv
             .any(|b| matches!(b, BaySlot::Occupied { .. }));
     let any_garage_queued = state.garages.iter().any(|g| !g.queue.is_empty());
 
-    if state.active_loop.is_empty()
-        && state.feeder_queue.is_empty()
-        && state.gated_passengers.is_empty()
-        && state.vehicles.is_empty()
+    if state.vehicles.is_empty()
         && !any_garage_queued
+        && state.lift_platforms.is_empty()
+        && state.boarded_passengers == state.total_passengers
         && !any_occupied_bay
     {
         state.status = GameStatus::Won;
@@ -1080,16 +1388,9 @@ fn evaluate_terminal_status(state: &mut GameState, events: &mut Vec<SimulationEv
     }
 
     let empty_bays = count_empty_bays(&state.bays);
-    if empty_bays == 0 {
-        state.status = GameStatus::Lost;
-        state.loss_reason = Some(LossReason::BaysFull);
-        events.push(SimulationEvent::LevelLost {
-            reason: LossReason::BaysFull,
-        });
-        return;
-    }
+    let any_pullable_pin = state.pull_pins.iter().any(|p| is_pin_pullable(state, p));
 
-    if !state.vehicles.is_empty() && empty_bays > 0 {
+    if !state.vehicles.is_empty() {
         let mut any_geometrically_free = false;
         let mut any_legally_dispatchable = false;
 
@@ -1103,20 +1404,24 @@ fn evaluate_terminal_status(state: &mut GameState, events: &mut Vec<SimulationEv
                 continue;
             }
             let group = collect_dispatch_group(state, &vehicle.id);
-            if group.iter().any(|m| m.frozen_departures > 0) {
+            if group
+                .iter()
+                .any(|m| m.frozen_departures > 0 || is_vehicle_clamped(state, &m.id))
+            {
                 continue;
             }
+            let is_utility = group.len() == 1 && group[0].kind.is_utility();
             if resolve_group_exit_order(state, &group).is_ok() {
                 any_geometrically_free = true;
-                if group.len() <= empty_bays {
+                if is_utility || group.len() <= empty_bays {
                     any_legally_dispatchable = true;
                     break;
                 }
             }
         }
 
-        if !any_legally_dispatchable {
-            let reason = if any_geometrically_free {
+        if !any_legally_dispatchable && !any_pullable_pin {
+            let reason = if empty_bays == 0 || any_geometrically_free {
                 LossReason::BaysFull
             } else {
                 LossReason::GridDeadlock
@@ -1125,6 +1430,12 @@ fn evaluate_terminal_status(state: &mut GameState, events: &mut Vec<SimulationEv
             state.loss_reason = Some(reason);
             events.push(SimulationEvent::LevelLost { reason });
         }
+    } else if empty_bays == 0 && !any_pullable_pin {
+        state.status = GameStatus::Lost;
+        state.loss_reason = Some(LossReason::BaysFull);
+        events.push(SimulationEvent::LevelLost {
+            reason: LossReason::BaysFull,
+        });
     }
 }
 
@@ -1203,6 +1514,38 @@ pub(crate) fn first_blocker_for_vehicle(
     occupied: &HashMap<GridPoint, CellOccupant>,
     ignored_vehicle_ids: &HashSet<String>,
 ) -> Option<BlockerHit> {
+    let forward = first_blocker_single_direction(state, vehicle, occupied, ignored_vehicle_ids);
+    if forward.is_some() && vehicle.bidirectional {
+        let mut rev = vehicle.clone();
+        rev.direction = rev.direction.opposite();
+        if let Some(ref mut p) = rev.pose {
+            p.angle_deg = ((p.angle_deg + 180) % 360 + 360) % 360;
+        }
+        if first_blocker_single_direction(state, &rev, occupied, ignored_vehicle_ids).is_none() {
+            return None;
+        }
+    }
+    forward
+}
+
+fn closest_pin_hit(mover: &Obb2D, pull_pins: &[PullPinState]) -> Option<f64> {
+    let mut best: Option<f64> = None;
+    for pin in pull_pins {
+        if let Some(dist) = swept_obb_hit_distance(mover, &Obb2D::from_pin(pin)) {
+            if best.is_none_or(|b| dist < b) {
+                best = Some(dist);
+            }
+        }
+    }
+    best
+}
+
+fn first_blocker_single_direction(
+    state: &GameState,
+    vehicle: &VehicleState,
+    occupied: &HashMap<GridPoint, CellOccupant>,
+    ignored_vehicle_ids: &HashSet<String>,
+) -> Option<BlockerHit> {
     if is_freeform_board(state) || vehicle.pose.is_some() {
         let mover = Obb2D::from_vehicle(vehicle);
         let mut best: Option<(f64, Option<GridPoint>, Option<String>)> = None;
@@ -1237,6 +1580,12 @@ pub(crate) fn first_blocker_for_vehicle(
             }
         }
 
+        if let Some(dist) = closest_pin_hit(&mover, &state.pull_pins) {
+            if best.as_ref().is_none_or(|b| dist < b.0) {
+                best = Some((dist, None, None));
+            }
+        }
+
         return best.map(|(dist, cell, vehicle_id)| BlockerHit {
             cell,
             vehicle_id,
@@ -1249,6 +1598,7 @@ pub(crate) fn first_blocker_for_vehicle(
     let (dx, dy) = vehicle.direction.delta();
     let mut cx = front.x as i16 + dx;
     let mut cy = front.y as i16 + dy;
+    let mut grid_hit: Option<(f64, BlockerHit)> = None;
 
     while cx >= 0 && cy >= 0 && cx < state.grid.width as i16 && cy < state.grid.height as i16 {
         let pt = GridPoint {
@@ -1267,21 +1617,29 @@ pub(crate) fn first_blocker_for_vehicle(
                         .find(|v| &v.id == vid)
                         .and_then(|o| swept_obb_hit_distance(&mover, &Obb2D::from_vehicle(o)))
                         .unwrap_or(0.0);
-                    return Some(BlockerHit {
-                        cell: Some(pt),
-                        vehicle_id: Some(vid.clone()),
-                        clear_distance_milli: (dist * 1000.0).round() as i32,
-                    });
+                    grid_hit = Some((
+                        dist,
+                        BlockerHit {
+                            cell: Some(pt),
+                            vehicle_id: Some(vid.clone()),
+                            clear_distance_milli: (dist * 1000.0).round() as i32,
+                        },
+                    ));
+                    break;
                 }
                 CellOccupant::Wall | CellOccupant::Garage => {
                     let mover = Obb2D::from_vehicle(vehicle);
                     let dist = swept_obb_hit_distance(&mover, &Obb2D::from_grid_cell(pt))
                         .unwrap_or(0.0);
-                    return Some(BlockerHit {
-                        cell: Some(pt),
-                        vehicle_id: None,
-                        clear_distance_milli: (dist * 1000.0).round() as i32,
-                    });
+                    grid_hit = Some((
+                        dist,
+                        BlockerHit {
+                            cell: Some(pt),
+                            vehicle_id: None,
+                            clear_distance_milli: (dist * 1000.0).round() as i32,
+                        },
+                    ));
+                    break;
                 }
             }
         }
@@ -1289,7 +1647,20 @@ pub(crate) fn first_blocker_for_vehicle(
         cy += dy;
     }
 
-    None
+    if !state.pull_pins.is_empty() {
+        let mover = Obb2D::from_vehicle(vehicle);
+        if let Some(pin_dist) = closest_pin_hit(&mover, &state.pull_pins) {
+            if grid_hit.as_ref().is_none_or(|(gd, _)| pin_dist < *gd) {
+                return Some(BlockerHit {
+                    cell: None,
+                    vehicle_id: None,
+                    clear_distance_milli: (pin_dist * 1000.0).round() as i32,
+                });
+            }
+        }
+    }
+
+    grid_hit.map(|(_, hit)| hit)
 }
 
 #[derive(Debug, Clone)]
@@ -1390,6 +1761,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 VehicleDefinition {
                     id: "c2".into(),
@@ -1403,6 +1776,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 VehicleDefinition {
                     id: "v1".into(),
@@ -1416,6 +1791,8 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
                 VehicleDefinition {
                     id: "c3".into(),
@@ -1429,9 +1806,14 @@ mod tests {
                     chain_group: None,
                     ambulance_countdown: None,
                     frozen_departures: 0,
+                    bidirectional: false,
+                    fogged: false,
                 },
             ],
             garages: vec![],
+            pull_pins: vec![],
+            lift_platforms: vec![],
+            clamps: vec![],
             passenger_runs: vec![
                 PassengerRun {
                     color: ColorId::Red,
