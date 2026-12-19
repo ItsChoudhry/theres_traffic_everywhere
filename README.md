@@ -34,7 +34,7 @@ Browser / Phone / Tablet (PWA)
             │
             │  HTTPS (optional, same-origin HttpOnly cookie)
             ▼
-Caddy (Docker reverse proxy — automatic Let's Encrypt HTTPS + HTTP/3)
+Nginx Proxy Manager (Docker reverse proxy — Let's Encrypt HTTPS)
             │
             ▼
 bus-server (crates/bus-server — single Rust Axum binary on port 8080)
@@ -61,12 +61,15 @@ SQLite (traffic.db — single file in a persistent Docker volume)
 
 Since gameplay runs in the browser via WebAssembly, the server only serves static files and tiny JSON saves — prebuilt image from GitHub Actions.
 
+Make sure Nginx Proxy Manager is running first (so the shared `proxy` Docker network exists), then:
+
 ```bash
 git clone https://github.com/ItsChoudhry/theres_traffic_everywhere.git traffic-everywhere
 cd traffic-everywhere
-cp .env.example .env   # set DOMAIN
 docker compose pull && docker compose up -d
 ```
+
+Then add a Proxy Host in Nginx Proxy Manager pointing your domain to `traffic-app` on port `8080` with SSL enabled.
 
 `.env` and `data/` are excluded from git and Docker, so your config and SQLite database stay strictly on your server. See [docs/deploy-vps.md](docs/deploy-vps.md) for the rest of the setup, updates, and PIN resets.
 

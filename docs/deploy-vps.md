@@ -1,28 +1,25 @@
 # Deploying There's Traffic Everywhere on a VPS
 
-Single-command self-hosting (**Rust server + SQLite + React/Three.js/WASM PWA + Caddy auto-HTTPS**). Runs comfortably on a **$4–$6/mo Droplet** (512 MB–1 GB RAM) using the prebuilt `~100 MB` image from GitHub Actions.
+Runs **Rust server + SQLite + React/Three.js/WASM PWA** behind **Nginx Proxy Manager** on a shared `proxy` Docker network. Uses the prebuilt `~100 MB` image from GitHub Actions (`ghcr.io/itschoudhry/theres_traffic_everywhere:latest`).
 
 ## 1. On the VPS
-Point a domain `A` record at your VPS IP (ports **80** and **443** open), install Docker (`curl -fsSL https://get.docker.com | sh`), then:
+
+Make sure Nginx Proxy Manager is already running (so the `proxy` Docker network exists), then:
 
 ```bash
 git clone https://github.com/ItsChoudhry/theres_traffic_everywhere.git traffic-everywhere
 cd traffic-everywhere
-cp .env.example .env
-```
-
-Edit `.env` (must be **lowercase** for `APP_IMAGE`):
-```env
-DOMAIN=your-domain.com
-APP_IMAGE=ghcr.io/itschoudhry/theres_traffic_everywhere:latest
-```
-
-Pull and start:
-```bash
 docker compose pull && docker compose up -d
 ```
 
-*(Note: after your first push to `main` finishes in GitHub Actions, set the `ghcr.io` package visibility to **Public** under **GitHub → Packages** if you want keyless pulls — or run `docker login ghcr.io` on the VPS for a private package. If you prefer building locally on a 2 GB+ / ARM64 VPS instead of pulling, omit `APP_IMAGE` and run `docker compose up -d --build`.)*
+In Nginx Proxy Manager (**Hosts → Proxy Hosts → Add Proxy Host**):
+- **Domain Names:** `your-traffic.duckdns.org`
+- **Scheme:** `http`
+- **Forward Hostname / IP:** `traffic-app`
+- **Forward Port:** `8080`
+- **SSL tab:** Request a new SSL Certificate + Force SSL → Save
+
+*(Note: set the `ghcr.io` package visibility to **Public** under **GitHub → Packages** for keyless pulls — or run `docker login ghcr.io` on the VPS for a private package.)*
 
 Verify it's live:
 ```bash
