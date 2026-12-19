@@ -1324,11 +1324,14 @@
     {
       "id": "clamp_1",
       "targetVehicleIds": [
-        "v50",
-        "v54",
-        "v55"
+        "v50"
       ],
-      "remainingDepartures": 10
+      "anchorVehicleIds": [
+        "v19",
+        "v18",
+        "v14"
+      ],
+      "remainingDepartures": 3
     }
   ],
   "regionTheme": "south_asia"

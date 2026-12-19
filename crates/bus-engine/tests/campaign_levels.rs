@@ -231,6 +231,29 @@ fn all_campaign_levels_are_valid_and_solver_verified_without_boosters() {
             );
         }
 
+        // Verify Lv 110 debuts 24-seat Red Fire Truck & Lv 120 debuts Orange Rope Tethers,
+        // and EVERY campaign clamp uses authentic rope anchors (>= 2 attached vehicles)!
+        if level.order == 110 {
+            assert!(
+                level.vehicles.iter().any(|v| v.kind == VehicleKind::FireTruck && v.color == ColorId::Red),
+                "Lv 110 must debut 24-seat Red Fire Truck"
+            );
+        }
+        if level.order == 120 {
+            assert!(
+                !level.clamps.is_empty(),
+                "Lv 120 must debut Orange Rope Tether clamps"
+            );
+        }
+        for clamp in &level.clamps {
+            assert!(
+                clamp.anchor_vehicle_ids.len() >= 2,
+                "{filename} clamp '{}' must tether to >= 2 surrounding anchor vehicles, got {:?}",
+                clamp.id,
+                clamp.anchor_vehicle_ids
+            );
+        }
+
         // Verify Lv 5 debuts Mystery '?' solo before Lv 6 introduces interior garages
         if level.order == 5 {
             assert!(

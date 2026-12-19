@@ -72,8 +72,8 @@ const LEVEL_ONBOARDING_HINTS: Record<number, string> = {
   80: 'Fog clouds lift when a nearby vehicle leaves the lot!',
   90: 'Dispatch yellow Bulldozers to smash a boulder bay (uses no bay)!',
   100: 'World Tour Finale — 4-lane Mega-Tunnel + 2-Layer Lift + Bulldozers!',
-  110: 'Dispatch red Fire Trucks to clear all fog & thaw ice (uses no bay)!',
-  120: 'Orange Wheel Clamps release once enough full buses depart!',
+  110: 'Red Fire Trucks carry 24 Red riders — park them in a bay just like buses!',
+  120: 'Orange Ropes tie a vehicle down — clear the attached vehicles to untie it!',
 };
 
 /**
@@ -588,7 +588,7 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
           } else if (evt.reason === 'frozen') {
             showToast('Frozen in ice! Depart full buses to thaw it.');
           } else if (evt.reason === 'clamped') {
-            showToast('Clamped! Depart more buses to break it free.');
+            showToast('Tied down! Clear the vehicles attached to the orange ropes first.');
           } else {
             showToast('Blocked! Clear the vehicle ahead first.');
           }
@@ -597,21 +597,13 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
         } else if (evt.type === 'LIFT_TRIGGERED') {
           showToast('Underground deck raised!');
         } else if (evt.type === 'CLAMP_RELEASED') {
-          showToast('Clamp released!');
+          showToast('Rope untied! Vehicle is free!');
         } else if (evt.type === 'UTILITY_DISPATCHED') {
-          if (evt.kind === 'bulldozer') {
-            showToast(
-              evt.affectedCount > 0
-                ? 'Bulldozer smashed a boulder!'
-                : 'Bulldozer cleared the lane!',
-            );
-          } else {
-            showToast(
-              evt.affectedCount > 0
-                ? 'Fire truck cleared fog & melted ice!'
-                : 'Fire truck cleared the lane!',
-            );
-          }
+          showToast(
+            evt.affectedCount > 0
+              ? 'Bulldozer smashed a boulder!'
+              : 'Bulldozer cleared the lane!',
+          );
         } else if (evt.type === 'MYSTERY_REVEALED') {
           showToast('Mystery bus revealed!');
         } else if (evt.type === 'BOULDER_SHATTERED') {

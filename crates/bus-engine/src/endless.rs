@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 
+use crate::engine::vehicle_state_from_def;
+use crate::obb::{obb_overlap, swept_obb_hit_distance, Obb2D};
 use crate::solver::solve_level;
 use crate::types::{
     BiomeTheme, BlockedBayDefinition, BoosterBudget, ClampBlockerDefinition, ColorId, Difficulty,
-    Direction, FeederArm, FeederGateDefinition, FreeformPose, GarageDefinition, GarageVehicleSpec,
-    GridSize, LevelDefinition, LiftPlatformDefinition, PassengerRun, PullPinDefinition,
-    RegionTheme, TrackShape, VehicleDefinition, VehicleKind,
+    Direction, FeederArm, FeederGateDefinition, FreeformPose, GarageDefinition, GarageState,
+    GarageVehicleSpec, GridSize, LevelDefinition, LiftPlatformDefinition, PassengerRun,
+    PullPinDefinition, PullPinState, RegionTheme, TrackShape, VehicleDefinition, VehicleKind,
 };
 use crate::validator::validate_level;
 
@@ -219,10 +221,10 @@ fn build_candidate(
     let garage_count = rng.gen_range(0, 3); // 0, 1, or 2 garages
     let mut next_vid = 1usize;
 
-    // Palette of 9-12 active standard colors for this level
+    // Palette of 8-10 active standard colors for this level
     let mut palette = STANDARD_COLORS;
     rng.shuffle(&mut palette);
-    let num_std_colors = rng.gen_range(9, 13); // 9 to 12 standard colors
+    let num_std_colors = rng.gen_range(8, 11); // 8 to 10 standard colors
     let active_colors = &palette[..num_std_colors];
 
     // Place optional garages near perimeter facing inward so spawn cells & exit rays stay clean
@@ -359,7 +361,7 @@ fn build_candidate(
             }
         }
     }
-    let use_silhouette = coords.len() >= 90;
+    let use_silhouette = coords.len() >= 104;
     if !use_silhouette {
         coords.clear();
         for y in 0..grid_dim {
@@ -370,104 +372,160 @@ fn build_candidate(
     }
     let in_silhouette = |x: u8, y: u8| -> bool { !use_silhouette || raw_in_silhouette(x, y) };
 
-    // Build vehicles in waves so we get both Depth-0 perimeter exits and Depth >= 1 interior blocks
-    let max_iters = 950;
-    for iter in 0..max_iters {
-        if placed.len() >= target_lot {
-            break;
+    // Build vehicles in concentric outer-to-inner waves so outer exits never bloat `earlier_ray`,
+    // allowing dense 30..=44 vehicle custom-silhouette packing with rich multi-layer blocking!
+    let mut wave_coords = coords.clone();
+    rng.shuffle(&mut wave_coords);
+    wave_coords.sort_by_key(|&(x, y)| {
+        let edge_dist = x.min(grid_dim - 1 - x).min(y.min(grid_dim - 1 - y));
+        // Slight wave grouping (0..1, 2..3, 4+) preserves organic shuffle while peeling inward
+        edge_dist / 2
+    });
+
+    // Reserve a thin 1-cell corridor when pull-pins are enabled so a locked pull-pin has room to sit!
+    let reserve_pin_lane: Option<(bool, u8)> = if rng.gen_range(0, 2) == 0 {
+        let is_horiz = rng.gen_range(0, 2) == 0;
+        let lane = rng.gen_range(3, (grid_dim as usize).saturating_sub(3)) as u8;
+        Some((is_horiz, lane))
+    } else {
+        None
+    };
+
+    let all_dirs = [Direction::N, Direction::E, Direction::S, Direction::W];
+    for pass in 0..3 {
+        if pass >= 1 {
+            rng.shuffle(&mut wave_coords);
         }
-        let (x, y) = coords[rng.gen_range(0, coords.len())];
-        let dir = match rng.gen_range(0, 4) {
-            0 => Direction::N,
-            1 => Direction::E,
-            2 => Direction::S,
-            _ => Direction::W,
-        };
-
-        let kind = if use_ambulance && placed.len() < 6 {
-            VehicleKind::Ambulance
-        } else if use_limo && iter > 20 && rng.gen_range(0, 8) == 0 {
-            VehicleKind::Limo
-        } else {
-            match rng.gen_range(0, 10) {
-                0..=1 => VehicleKind::Car,
-                2..=4 => VehicleKind::Van,
-                5..=7 => VehicleKind::Bus,
-                _ => VehicleKind::Coach,
+        for &(x, y) in &wave_coords {
+            if placed.len() >= target_lot {
+                break;
             }
-        };
-        let len = kind.length();
-
-        // Bounds check
-        if dir.is_vertical() {
-            if y + len > grid_dim {
+            if occupied[y as usize][x as usize] || earlier_ray[y as usize][x as usize] {
                 continue;
             }
-        } else if x + len > grid_dim {
-            continue;
-        }
 
-        let cells = vehicle_cells(x, y, dir, len);
-        // Must stay inside silhouette, not overlap any occupied cell, and not sit on earlier exit rays
-        if cells.iter().any(|&(cx, cy)| {
-            !in_silhouette(cx, cy)
-                || occupied[cy as usize][cx as usize]
-                || earlier_ray[cy as usize][cx as usize]
-        }) {
-            continue;
-        }
+            let kind = if use_ambulance && placed.len() < 8 {
+                VehicleKind::Ambulance
+            } else if use_limo && placed.len() >= 10 && rng.gen_range(0, 8) == 0 {
+                VehicleKind::Limo
+            } else if pass == 2 {
+                VehicleKind::Car
+            } else {
+                match rng.gen_range(0, 10) {
+                    0..=1 => VehicleKind::Car,
+                    2..=4 => VehicleKind::Van,
+                    5..=7 => VehicleKind::Bus,
+                    _ => VehicleKind::Coach,
+                }
+            };
+            let len = kind.length();
 
-        // Also avoid spawning directly inside a garage's immediate 3-cell spawn corridor
-        let in_garage_spawn = garages.iter().any(|g| {
-            let spawn_ray = forward_ray_cells(g.x, g.y, g.exit_direction, 1, grid_dim, grid_dim);
-            spawn_ray
-                .iter()
-                .take(4)
-                .any(|sc| cells.contains(sc))
-        });
-        if in_garage_spawn {
-            continue;
-        }
+            // Prefer directions with shortest exit ray (outermost facing out, interior facing toward blockers)
+            let mut dir_order = all_dirs;
+            rng.shuffle(&mut dir_order);
+            if pass == 0 {
+                dir_order.sort_by_key(|&d| match d {
+                    Direction::N => y,
+                    Direction::S => grid_dim.saturating_sub(y + len),
+                    Direction::W => x,
+                    Direction::E => grid_dim.saturating_sub(x + len),
+                });
+            }
 
-        let ray = forward_ray_cells(x, y, dir, len, grid_dim, grid_dim);
-        let blocked_by_any = ray
-            .iter()
-            .any(|&(rx, ry)| occupied[ry as usize][rx as usize]);
+            let mut chosen: Option<(Direction, Vec<(u8, u8)>, Vec<(u8, u8)>, bool)> = None;
+            for dir in dir_order {
+                if dir.is_vertical() {
+                    if y + len > grid_dim {
+                        continue;
+                    }
+                } else if x + len > grid_dim {
+                    continue;
+                }
+                let cells = vehicle_cells(x, y, dir, len);
+                if cells.iter().any(|&(cx, cy)| {
+                    !in_silhouette(cx, cy)
+                        || occupied[cy as usize][cx as usize]
+                        || earlier_ray[cy as usize][cx as usize]
+                }) {
+                    continue;
+                }
+                // Keep a 3-cell pocket clear inside the reserved pin lane for a locked pull-pin
+                if let Some((is_horiz, lane)) = reserve_pin_lane {
+                    let mid_lo = grid_dim / 2 - 2;
+                    let mid_hi = grid_dim / 2 + 1;
+                    let hits_pin_pocket = cells.iter().any(|&(cx, cy)| {
+                        if is_horiz {
+                            cy == lane && cx >= mid_lo && cx <= mid_hi
+                        } else {
+                            cx == lane && cy >= mid_lo && cy <= mid_hi
+                        }
+                    });
+                    if hits_pin_pocket {
+                        continue;
+                    }
+                }
+                // Avoid spawning inside a garage's immediate 4-cell spawn corridor
+                let in_garage_spawn = garages.iter().any(|g| {
+                    let spawn_ray =
+                        forward_ray_cells(g.x, g.y, g.exit_direction, 1, grid_dim, grid_dim);
+                    spawn_ray.iter().take(4).any(|sc| cells.contains(sc))
+                });
+                if in_garage_spawn {
+                    continue;
+                }
+                let ray = forward_ray_cells(x, y, dir, len, grid_dim, grid_dim);
+                // Ensure the forward ray doesn't add too many EMPTY cells to `earlier_ray` on pass 0
+                let empty_ray_cells = ray
+                    .iter()
+                    .filter(|&&(rx, ry)| !occupied[ry as usize][rx as usize])
+                    .count();
+                if pass == 0 && empty_ray_cells > 3 {
+                    continue;
+                }
+                let blocked_by_any = ray
+                    .iter()
+                    .any(|&(rx, ry)| occupied[ry as usize][rx as usize]);
+                if kind == VehicleKind::Ambulance && blocked_by_any && placed.len() > 8 {
+                    continue;
+                }
+                chosen = Some((dir, cells, ray, blocked_by_any));
+                break;
+            }
 
-        // For ambulance, require Depth 0 or shallow block so countdown 12..20 is always fair
-        if kind == VehicleKind::Ambulance && blocked_by_any && placed.len() > 8 {
-            continue;
-        }
+            let Some((dir, cells, ray, blocked_by_any)) = chosen else {
+                continue;
+            };
 
-        if kind == VehicleKind::Ambulance {
-            use_ambulance = false;
-        }
-        if kind == VehicleKind::Limo {
-            use_limo = false;
-        }
+            if kind == VehicleKind::Ambulance {
+                use_ambulance = false;
+            }
+            if kind == VehicleKind::Limo {
+                use_limo = false;
+            }
 
-        for &(cx, cy) in &cells {
-            occupied[cy as usize][cx as usize] = true;
-        }
-        for &(rx, ry) in &ray {
-            earlier_ray[ry as usize][rx as usize] = true;
-        }
+            for &(cx, cy) in &cells {
+                occupied[cy as usize][cx as usize] = true;
+            }
+            for &(rx, ry) in &ray {
+                earlier_ray[ry as usize][rx as usize] = true;
+            }
 
-        let color = match kind {
-            VehicleKind::Limo => ColorId::Vip,
-            VehicleKind::Ambulance => ColorId::Medic,
-            _ => active_colors[rng.gen_range(0, active_colors.len())],
-        };
+            let color = match kind {
+                VehicleKind::Limo => ColorId::Vip,
+                VehicleKind::Ambulance => ColorId::Medic,
+                _ => active_colors[rng.gen_range(0, active_colors.len())],
+            };
 
-        placed.push(PlacedLot {
-            kind,
-            color,
-            x,
-            y,
-            dir,
-            blocked_by_any,
-            mystery: blocked_by_any && rng.gen_range(0, 6) == 0,
-        });
+            placed.push(PlacedLot {
+                kind,
+                color,
+                x,
+                y,
+                dir,
+                blocked_by_any,
+                mystery: blocked_by_any && rng.gen_range(0, 6) == 0,
+            });
+        }
     }
 
     if placed.len() + garage_veh_total < 36 {
@@ -536,7 +594,7 @@ fn build_candidate(
 
         let bidirectional = !final_kind.is_utility()
             && !matches!(final_kind, VehicleKind::Ambulance | VehicleKind::Limo)
-            && rng.gen_range(0, 7) == 0;
+            && rng.gen_range(0, 10) == 0;
 
         if !final_kind.is_utility() {
             *total_color_seats.entry(final_color).or_insert(0) += final_kind.capacity();
@@ -589,26 +647,50 @@ fn build_candidate(
         }
     }
 
-    // Optional multi-car clamp blocker on 2 later vehicles
+    // Optional orange rope-tether clamp: ties 1 later vehicle to 2..=3 nearby earlier anchor vehicles.
+    // Because `vehicles` are placed in valid peel order, earlier anchors can always clear before the target!
     let mut clamps: Vec<ClampBlockerDefinition> = Vec::new();
     if rng.gen_range(0, 2) == 0 && vehicles.len() >= 22 {
-        let cands: Vec<String> = vehicles
+        let target_opt = vehicles
             .iter()
+            .enumerate()
             .skip(14)
-            .filter(|v| {
+            .find(|(_, v)| {
                 !v.kind.is_utility()
                     && v.ambulance_countdown.is_none()
                     && v.frozen_departures == 0
-            })
-            .take(2)
-            .map(|v| v.id.clone())
-            .collect();
-        if cands.len() == 2 {
-            clamps.push(ClampBlockerDefinition {
-                id: "clamp_1".to_string(),
-                target_vehicle_ids: cands,
-                remaining_departures: rng.gen_range(6, 11) as u16,
             });
+        if let Some((t_idx, target_v)) = target_opt {
+            let mut nearby_anchors: Vec<(i32, String)> = vehicles[..t_idx]
+                .iter()
+                .filter(|v| {
+                    !v.kind.is_utility()
+                        && v.frozen_departures == 0
+                        && !v.bidirectional
+                        && v.ambulance_countdown.is_none()
+                })
+                .map(|v| {
+                    let dist = (v.x as i32 - target_v.x as i32).abs()
+                        + (v.y as i32 - target_v.y as i32).abs();
+                    (dist, v.id.clone())
+                })
+                .filter(|(d, _)| *d <= 6)
+                .collect();
+            nearby_anchors.sort_by_key(|(d, _)| *d);
+            let anchor_ids: Vec<String> = nearby_anchors
+                .into_iter()
+                .take(3)
+                .map(|(_, id)| id)
+                .collect();
+            if anchor_ids.len() >= 2 {
+                let rem = anchor_ids.len() as u16;
+                clamps.push(ClampBlockerDefinition {
+                    id: "clamp_1".to_string(),
+                    target_vehicle_ids: vec![target_v.id.clone()],
+                    anchor_vehicle_ids: anchor_ids,
+                    remaining_departures: rem,
+                });
+            }
         }
     }
 
@@ -696,39 +778,152 @@ fn build_candidate(
         }
     }
 
-    // Optional golden pull-pin in a clear 3-cell edge strip
+    // Optional golden pull-pin placed as a genuine two-step spatial lock:
+    // starts LOCKED on Turn 1 behind 1..=4 blocking vehicles along its pull-ring ray,
+    // gates >= 2 trapped vehicles behind it, and has all blockers peelable before pulling!
     let mut pull_pins: Vec<PullPinDefinition> = Vec::new();
-    if rng.gen_range(0, 3) == 0 {
-        for py in [0u8, grid_dim - 1] {
-            let mut free_run = 0u8;
-            for px in 0..grid_dim {
-                if !occupied[py as usize][px as usize] {
-                    free_run += 1;
-                    if free_run == 3 {
-                        let start_x = px - 2;
-                        let clear_left = (0..start_x).all(|lx| !occupied[py as usize][lx as usize]);
-                        let clear_right = (px + 1..grid_dim).all(|rx| !occupied[py as usize][rx as usize]);
-                        if clear_left || clear_right {
-                            let ang = if clear_left { 180 } else { 0 };
-                            pull_pins.push(PullPinDefinition {
-                                id: "pin_1".to_string(),
-                                pose: FreeformPose {
-                                    x_milli: ((start_x as i32) * 1000) + 1500,
-                                    y_milli: ((py as i32) * 1000) + 500,
-                                    angle_deg: ang,
-                                },
-                                length_milli: 2600,
-                            });
-                            break;
-                        }
-                    }
-                } else {
-                    free_run = 0;
+    if rng.gen_range(0, 2) == 0 && vehicles.len() >= 14 {
+        let veh_obbs: Vec<Obb2D> = vehicles
+            .iter()
+            .map(|v| Obb2D::from_vehicle(&vehicle_state_from_def(v)))
+            .collect();
+        let gar_obbs: Vec<Obb2D> = garages
+            .iter()
+            .map(|g| {
+                Obb2D::from_garage(&GarageState {
+                    id: g.id.clone(),
+                    x: g.x,
+                    y: g.y,
+                    exit_direction: g.exit_direction,
+                    pose: g.pose,
+                    wide_group: g.wide_group.clone(),
+                    queue: vec![],
+                    pending_clear_vehicle_id: None,
+                })
+            })
+            .collect();
+        let n_veh = veh_obbs.len();
+        let mut veh_blockers: Vec<Vec<usize>> = vec![Vec::new(); n_veh];
+        let mut static_blocked: Vec<bool> = vec![false; n_veh];
+        for i in 0..n_veh {
+            if gar_obbs
+                .iter()
+                .any(|go| swept_obb_hit_distance(&veh_obbs[i], go).is_some())
+            {
+                static_blocked[i] = true;
+            }
+            for j in 0..n_veh {
+                if i != j && swept_obb_hit_distance(&veh_obbs[i], &veh_obbs[j]).is_some() {
+                    veh_blockers[i].push(j);
                 }
             }
-            if !pull_pins.is_empty() {
+        }
+
+        let mut best_pin: Option<(usize, PullPinDefinition)> = None;
+        let dim_f = grid_dim as f64;
+        for &len_milli in &[2000i32, 2400, 1600] {
+            let hl = (len_milli as f64 / 1000.0) * 0.5;
+            // Scan both horizontal (0, 180) and vertical (90, 270) grid cell centers
+            for axis in 0..2 {
+                let mut a = 1.5f64;
+                while a <= dim_f - 1.5 {
+                    let mut b = (hl + 0.5).ceil().max(1.5);
+                    while b <= dim_f - hl - 0.5 {
+                        let (cx, cy, angs) = if axis == 0 {
+                            (b, a, [0i16, 180])
+                        } else {
+                            (a, b, [90i16, 270])
+                        };
+                        for ang in angs {
+                            let cand_state = PullPinState {
+                                id: "pin_1".to_string(),
+                                pose: FreeformPose {
+                                    x_milli: (cx * 1000.0).round() as i32,
+                                    y_milli: (cy * 1000.0).round() as i32,
+                                    angle_deg: ang,
+                                },
+                                length_milli: len_milli,
+                            };
+                            let p_obb = Obb2D::from_pin(&cand_state);
+                            if veh_obbs.iter().any(|vo| obb_overlap(&p_obb, vo, -0.05))
+                                || gar_obbs.iter().any(|go| obb_overlap(&p_obb, go, -0.08))
+                                || gar_obbs
+                                    .iter()
+                                    .any(|go| swept_obb_hit_distance(&p_obb, go).is_some())
+                            {
+                                continue;
+                            }
+                            let p_blk: Vec<usize> = (0..n_veh)
+                                .filter(|&i| swept_obb_hit_distance(&p_obb, &veh_obbs[i]).is_some())
+                                .collect();
+                            if p_blk.is_empty() || p_blk.len() > 4 {
+                                continue;
+                            }
+                            let mut v_blk_flag = vec![false; n_veh];
+                            let mut v_blk_count = 0usize;
+                            for i in 0..n_veh {
+                                if swept_obb_hit_distance(&veh_obbs[i], &p_obb).is_some() {
+                                    v_blk_flag[i] = true;
+                                    v_blk_count += 1;
+                                }
+                            }
+                            if v_blk_count == 0 || p_blk.iter().any(|&i| v_blk_flag[i]) {
+                                continue;
+                            }
+                            // Acyclic peel check with pin solid
+                            let mut peeled = vec![false; n_veh];
+                            let mut peeled_cnt = 0usize;
+                            loop {
+                                let mut prog = false;
+                                for i in 0..n_veh {
+                                    if peeled[i] || v_blk_flag[i] || static_blocked[i] {
+                                        continue;
+                                    }
+                                    if veh_blockers[i].iter().all(|&j| peeled[j]) {
+                                        peeled[i] = true;
+                                        peeled_cnt += 1;
+                                        prog = true;
+                                    }
+                                }
+                                if !prog {
+                                    break;
+                                }
+                            }
+                            if !p_blk.iter().all(|&i| peeled[i]) {
+                                continue;
+                            }
+                            let gated_total = n_veh.saturating_sub(peeled_cnt);
+                            if gated_total < 2 {
+                                continue;
+                            }
+                            let score = gated_total * 2 + v_blk_count;
+                            if best_pin.as_ref().is_none_or(|(bs, _)| score > *bs) {
+                                best_pin = Some((score, cand_state));
+                            }
+                            if score >= 8 {
+                                break;
+                            }
+                        }
+                        if best_pin.as_ref().is_some_and(|(bs, _)| *bs >= 8) {
+                            break;
+                        }
+                        b += 1.0;
+                    }
+                    if best_pin.as_ref().is_some_and(|(bs, _)| *bs >= 8) {
+                        break;
+                    }
+                    a += 1.0;
+                }
+                if best_pin.as_ref().is_some_and(|(bs, _)| *bs >= 8) {
+                    break;
+                }
+            }
+            if best_pin.is_some() {
                 break;
             }
+        }
+        if let Some((_, pin)) = best_pin {
+            pull_pins.push(pin);
         }
     }
 
@@ -1140,9 +1335,9 @@ fn curated_fallback_level(level_order: u32, entropy_seed: Option<u64>) -> LevelD
 
 /// Deterministically generates a validated, booster-free solvable endless level for `level_order >= 101`.
 pub fn generate_endless_level(level_order: u32) -> LevelDefinition {
-    for attempt in 0..12u64 {
+    for attempt in 0..8u64 {
         if let Some(cand) = build_candidate(level_order, attempt, None) {
-            if validate_level(&cand).valid && solve_level(&cand, 8_000).solvable {
+            if validate_level(&cand).valid && solve_level(&cand, 900).solvable {
                 return cand;
             }
         }
@@ -1153,9 +1348,9 @@ pub fn generate_endless_level(level_order: u32) -> LevelDefinition {
 /// Generates a validated, booster-free solvable endless level using a caller-supplied random seed
 /// so region, track shape, biome, and board layout stay hidden and randomized until opened.
 pub fn generate_endless_level_with_seed(level_order: u32, entropy_seed: u64) -> LevelDefinition {
-    for attempt in 0..12u64 {
+    for attempt in 0..8u64 {
         if let Some(cand) = build_candidate(level_order, attempt, Some(entropy_seed)) {
-            if validate_level(&cand).valid && solve_level(&cand, 8_000).solvable {
+            if validate_level(&cand).valid && solve_level(&cand, 900).solvable {
                 return cand;
             }
         }

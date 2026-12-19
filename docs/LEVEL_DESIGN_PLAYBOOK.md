@@ -95,13 +95,13 @@ All mechanics are implemented in `scripts/gen_shaped_levels.py` and scheduled ac
 
 1. **Spin (`↻`) Vehicles** (`bidirectional: true`, `bidirectional_frac`): Vehicles marked with a directional arrow + `↻` spin badge that smoothly rotate 180° in place every time any vehicle is parked into a bay (non-utility/non-ambulance/non-limo/non-opening), prioritized on `staggered_weave`, `radial_swirl`, and top brick walls.
 2. **Deep Multi-Car Garages** (`garage_depth`): Scales garage queue depth from `3` up to `5–8` (up to `10` supported) on `twin_garage_wall` and `4` on Grandmaster phase 2–3 boards.
-3. **Pull-Pins** (`pullPins`): Golden rods (`lengthMilli: 2800` / `2200`) placed in clear outer/mid gaps with unobstructed `swept_hit` exit rays so pins are always pullable and never create deadlock cycles.
+3. **Pull-Pins** (`pullPins`): Two-step spatial-lock rods (`lengthMilli: 2400` / `2000` / `1600`) that ALWAYS start **locked** on Turn 1 behind `1–4` blocking vehicles along their pull-ring ray (bronze when blocked, gleaming pulsing gold once unblocked), gate `>= 2` trapped vehicles behind them, and are verified acyclic. Pulling a pin is a free unlock (0 bays used, does not spin `↻` cars or tick ambulances).
 4. **2-Layer Underground Lift Platforms** (`liftPlatforms`): Compact clusters of 3–4 adjacent early/mid vehicles whose exact vacated slots hold `hiddenVehicles` (`lift{k}_v{j}`, non-opening colors); their passenger runs are inserted strictly after the last top vehicle peels.
-5. **Fog Clouds** (`fogged: true`, `fog_count`): Tight spatial cluster of 4–9 interior non-utility/non-mystery vehicles hidden by smoke until a neighbor departs or a `fireTruck` clears them.
-6. **Bulldozers** (`kind: "bulldozer"`, `color: "yellow"`, `cap: 0`): Utility vehicle (0.40×0.82) paired with boulder bays to smash a boulder; excluded from `passengerRuns`, `mystery`, `frozen`, `chainGroup`, and `ambulance`.
+5. **Fog Clouds** (`fogged: true`, `fog_count`): Tight spatial cluster of 4–9 interior non-utility/non-mystery vehicles shrouded in smoke until a neighboring vehicle leaves the lot (or the fogged vehicle is dispatched directly).
+6. **Bulldozers** (`kind: "bulldozer"`, `color: "yellow"`, `cap: 0`): Utility vehicle (0.40×0.82) paired with boulder bays to smash a boulder without using a bay; excluded from `passengerRuns`, `mystery`, `frozen`, `chainGroup`, and `ambulance`.
 7. **Wide Multi-Lane Tunnels** (`wideGroup: "mega_1"`, `wide_tunnel`): 3–4 adjacent top-row downward (`90°`) garages grouped under one wide tunnel canopy on select `twin_garage_wall`, `mystery_vault`, and milestone boards.
-8. **Fire Trucks** (`kind: "fireTruck"`, `color: "red"`, `cap: 0`): Utility vehicle (0.42×1.34) paired with fog or ice to clear all fog and thaw 1 ice layer; excluded from `passengerRuns`, `mystery`, `frozen`, `chainGroup`, and `ambulance`.
-9. **Wheel Clamps** (`clamps`): Lock 2–3 adjacent central vehicles for `remainingDepartures = min(10, safe_earlier - 2)` verified strictly safe against the peel order.
+8. **Fire Trucks** (`kind: "fireTruck"`, `color: "red"`, `cap: 24`): Authentic 24-seat Red ladder truck (`0.42×1.34`, length `3`) that parks in a boarding bay and boards 24 Red passengers just like a bus.
+9. **Orange Rope Tethers** (`clamps`): Coiled orange rope harness wrapping 1 locked target vehicle (`targetVehicleIds`) and tethered via taut rope arms to `2–3` nearby surrounding anchor vehicles (`anchorVehicleIds`); clearing each anchor snaps its rope arm, and clearing all attached anchors unties the target (verified cycle-free against geometric exitability).
 
 ---
 
@@ -115,31 +115,22 @@ Generated via `scripts/gen_shaped_levels.py` (`21..55`) and `scripts/generate_ca
 | **Lv 32** | `chainGroup` golden convoy pairs |
 | **Lv 35** | `bidirectional` (`↻` 180° spin-on-park vehicles) |
 | **Lv 45** | 11th color: `navy` |
-| **Lv 55** | `pullPins` (golden pull-rod blockers) |
+| **Lv 55** | `pullPins` (two-step locked pull-rod blockers) |
 | **Lv 65** | 12th color: `lavender` |
 | **Lv 70** | `liftPlatforms` (2-layer underground lift deck) |
 | **Lv 80** | `fogged` (smoke-shrouded clusters) |
 | **Lv 90** | `bulldozer` (utility boulder smasher) |
 | **Lv 100** | `wideGroup` (`mega_1` 4-lane canopy) + `deepGarage` (`4 × 5 = 20` cars, 5-bay *World Tour Finale*) |
-| **Lv 110** | `fireTruck` (utility fog-clear + ice-thaw) |
-| **Lv 120** | `clamps` (wheel clamps locking 2–3 central vehicles) |
+| **Lv 110** | `fireTruck` (24-seat Red ladder truck) |
+| **Lv 120** | `clamps` (orange rope tethers tied to 2–3 surrounding anchor vehicles) |
 | **Lv 121–300** | Grandmaster Remix — mixes all mechanics across 28 base silhouettes + unique D4/cutout variants; Lv 300 is the 5-bay finale (*Grandmaster Zenith*) |
-| **Lv 301+** | Endless procedural mode (`crates/bus-engine/src/endless.rs`) — mixes all 12 colors, all mechanics, and 288 procedural silhouette masks |
+| **Lv 301+** | Endless procedural mode (`crates/bus-engine/src/endless.rs`) — concentric outer-to-inner custom silhouette packer with all 12 colors, locked pull-pins, orange rope tethers, 24-seat fire trucks, lifts, fog, and spin cars |
 
 ---
 
-## Next-Up Proposals & Polish Backlog
+## Shipped Polish & Completed Milestones
 
-1. **Daily Challenge Highscore Leaderboard** (`bus-server` + `web/`):
-   - Add a `daily_scores` SQLite table indexed by `(date_key, grade_rank, elapsed_seconds, moves)` populated automatically inside `record_level_completion` for `daily-YYYY-MM-DD` clears (daily only — keeps campaign chill and makes every day's board a shared race).
-   - Expose `GET /api/leaderboards/daily/:dateKey` (returns top clears + caller's own rank + player count).
-   - Surface a compact leaderboard right inside the Daily Challenge card and Daily `OutcomeModal` (ranked by bay grade `A+ > A > B > C`, then fastest clear time, then fewest moves).
-2. **Shareable Victory Cards (WhatsApp / Snapchat / Stories)** (`web/`):
-   - Render a crisp portrait PNG victory card (`1080×1350` or `1080×1920`) client-side via HTML5 `<canvas>` right from `OutcomeModal`: region-themed gradient backdrop, level number + title (or Daily date + Daily rank `#1`), bay grade stamp (`A+ ★★★`), clear time, move count, and zero-booster ribbon.
-   - Add a 1-tap **"Share Card"** button using the native Web Share API (`navigator.share({ files: [pngFile], text })`) — opens the phone's built-in share sheet for WhatsApp, Snapchat, Instagram, iMessage, etc. with zero per-platform SDKs — plus a **"Save Image"** / clipboard fallback for desktop and Snapchat/Story posting.
-3. **First-Time Mechanic Intro Callouts:**
-   - Show a brief, dismissible 1-line tip pill on each debut level (`Lv 35, 55, 70, 80, 90, 100, 110, 120`) the first time a player enters it.
-4. **Real-Phone Playtest & Touch Polish:**
-   - Verify pull-pin tap hit-targets, fog/clamp badge legibility, and DPR `2.0` frame rate on mobile devices over LAN (`npm --prefix web run preview -- --host`).
-5. **Generator Fine-Tuning:**
-   - Tighten pull-pin placement on `twin_garage_wall` boards so pins directly gate an active lane rather than flanking open side strips, and mix in a few `6–8` deep single/twin garages across `Lv 121–300`.
+- **Daily Challenge Highscore Leaderboard** (`bus-server` + `web/`): SQLite `daily_scores` table, `GET /api/v1/leaderboards/daily/:dateKey`, and Daily Board UI ordered by first to clear (showing grade, clear time, and finish time).
+- **Shareable Victory Cards** (`web/src/ui/victoryCard.ts`): Client-side `1080×1350` image-only PNG victory cards with native Web Share API + desktop download fallback.
+- **First-Time Mechanic Intro Callouts** (`web/src/App.tsx`): Contextual onboarding toasts on debut levels (`Lv 1–120`).
+- **Two-Step Locked Pull-Pins, 24-Seat Fire Trucks & Orange Rope Tethers**: Shipped across all 300 campaign levels plus procedural Endless `301+` and Daily Challenge generators.

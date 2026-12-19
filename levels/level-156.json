@@ -45,8 +45,8 @@
     },
     {
       "id": "v2",
-      "kind": "bus",
-      "color": "green",
+      "kind": "fireTruck",
+      "color": "red",
       "x": 1,
       "y": 7,
       "direction": "N",
@@ -119,8 +119,8 @@
     },
     {
       "id": "v7",
-      "kind": "fireTruck",
-      "color": "red",
+      "kind": "bus",
+      "color": "green",
       "x": 2,
       "y": 12,
       "direction": "S",
@@ -925,6 +925,10 @@
       "count": 12
     },
     {
+      "color": "red",
+      "count": 24
+    },
+    {
       "color": "cyan",
       "count": 40
     },
@@ -1245,10 +1249,14 @@
     {
       "id": "clamp_1",
       "targetVehicleIds": [
-        "v26",
-        "v19"
+        "v20"
       ],
-      "remainingDepartures": 10
+      "anchorVehicleIds": [
+        "v27",
+        "v17",
+        "v24"
+      ],
+      "remainingDepartures": 3
     }
   ],
   "regionTheme": "africa"

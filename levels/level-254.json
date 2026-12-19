@@ -812,6 +812,10 @@
       "count": 8
     },
     {
+      "color": "red",
+      "count": 24
+    },
+    {
       "color": "yellow",
       "count": 20
     },
@@ -989,11 +993,14 @@
     {
       "id": "clamp_1",
       "targetVehicleIds": [
-        "v19",
-        "v20",
-        "v21"
+        "v10"
       ],
-      "remainingDepartures": 10
+      "anchorVehicleIds": [
+        "v25",
+        "v28",
+        "v26"
+      ],
+      "remainingDepartures": 3
     }
   ],
   "regionTheme": "south_asia"

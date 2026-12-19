@@ -208,8 +208,7 @@
         "yMilli": 4360,
         "angleDeg": 90
       },
-      "mystery": false,
-      "frozenDepartures": 10
+      "mystery": false
     },
     {
       "id": "v14",
@@ -299,6 +298,7 @@
         "angleDeg": 315
       },
       "mystery": false,
+      "bidirectional": true,
       "fogged": true
     },
     {
@@ -346,8 +346,8 @@
     },
     {
       "id": "v23",
-      "kind": "bus",
-      "color": "pink",
+      "kind": "fireTruck",
+      "color": "red",
       "x": 10,
       "y": 5,
       "direction": "E",
@@ -356,8 +356,7 @@
         "yMilli": 5685,
         "angleDeg": 315
       },
-      "mystery": false,
-      "chainGroup": "chain_1"
+      "mystery": false
     },
     {
       "id": "v24",
@@ -375,8 +374,8 @@
     },
     {
       "id": "v25",
-      "kind": "fireTruck",
-      "color": "red",
+      "kind": "bus",
+      "color": "green",
       "x": 5,
       "y": 2,
       "direction": "E",
@@ -385,7 +384,8 @@
         "yMilli": 2397,
         "angleDeg": 315
       },
-      "mystery": false
+      "mystery": false,
+      "frozenDepartures": 10
     },
     {
       "id": "v26",
@@ -414,7 +414,6 @@
         "angleDeg": 225
       },
       "mystery": false,
-      "bidirectional": true,
       "fogged": true
     },
     {
@@ -571,8 +570,7 @@
         "yMilli": 6342,
         "angleDeg": 315
       },
-      "mystery": false,
-      "chainGroup": "chain_1"
+      "mystery": false
     },
     {
       "id": "v39",
@@ -586,7 +584,8 @@
         "yMilli": 10288,
         "angleDeg": 45
       },
-      "mystery": false
+      "mystery": false,
+      "chainGroup": "chain_1"
     },
     {
       "id": "v40",
@@ -715,7 +714,8 @@
         "yMilli": 11274,
         "angleDeg": 45
       },
-      "mystery": false
+      "mystery": false,
+      "chainGroup": "chain_1"
     }
   ],
   "garages": [
@@ -811,7 +811,7 @@
     },
     {
       "color": "yellow",
-      "count": 28
+      "count": 16
     },
     {
       "color": "cyan",
@@ -819,15 +819,19 @@
     },
     {
       "color": "green",
-      "count": 32
+      "count": 56
     },
     {
       "color": "pink",
-      "count": 36
+      "count": 24
     },
     {
       "color": "purple",
       "count": 16
+    },
+    {
+      "color": "red",
+      "count": 24
     },
     {
       "color": "teal",
@@ -838,19 +842,11 @@
       "count": 12
     },
     {
-      "color": "yellow",
-      "count": 12
-    },
-    {
-      "color": "purple",
-      "count": 16
-    },
-    {
       "color": "cyan",
       "count": 12
     },
     {
-      "color": "yellow",
+      "color": "purple",
       "count": 24
     },
     {
@@ -858,11 +854,19 @@
       "count": 12
     },
     {
-      "color": "orange",
+      "color": "purple",
+      "count": 16
+    },
+    {
+      "color": "yellow",
       "count": 8
     },
     {
       "color": "pink",
+      "count": 8
+    },
+    {
+      "color": "orange",
       "count": 8
     },
     {
@@ -871,43 +875,43 @@
     },
     {
       "color": "purple",
-      "count": 16
-    },
-    {
-      "color": "pink",
-      "count": 52
-    },
-    {
-      "color": "purple",
       "count": 12
     },
     {
       "color": "pink",
-      "count": 8
+      "count": 48
+    },
+    {
+      "color": "cyan",
+      "count": 12
     },
     {
       "color": "teal",
       "count": 16
     },
     {
-      "color": "cyan",
-      "count": 12
-    },
-    {
       "color": "navy",
       "count": 16
-    },
-    {
-      "color": "lavender",
-      "count": 52
     },
     {
       "color": "green",
       "count": 12
     },
     {
+      "color": "lavender",
+      "count": 52
+    },
+    {
       "color": "cyan",
       "count": 28
+    },
+    {
+      "color": "yellow",
+      "count": 24
+    },
+    {
+      "color": "purple",
+      "count": 12
     },
     {
       "color": "green",
@@ -919,19 +923,19 @@
     },
     {
       "color": "purple",
-      "count": 36
+      "count": 24
     }
   ],
   "feederGates": [
     {
       "arm": "left",
-      "unlockAfterBoarded": 572
+      "unlockAfterBoarded": 588
     }
   ],
   "gatedPassengerRuns": [
     {
       "color": "purple",
-      "count": 16
+      "count": 8
     },
     {
       "color": "navy",
@@ -978,8 +982,8 @@
       "count": 8
     },
     {
-      "color": "teal",
-      "count": 8
+      "color": "yellow",
+      "count": 16
     },
     {
       "color": "pink",
@@ -994,12 +998,16 @@
       "count": 12
     },
     {
+      "color": "orange",
+      "count": 24
+    },
+    {
       "color": "brown",
       "count": 12
     },
     {
-      "color": "orange",
-      "count": 24
+      "color": "teal",
+      "count": 8
     },
     {
       "color": "purple",
@@ -1036,9 +1044,9 @@
     {
       "id": "pin_1",
       "pose": {
-        "xMilli": 13000,
-        "yMilli": 11850,
-        "angleDeg": 90
+        "xMilli": 7850,
+        "yMilli": 1500,
+        "angleDeg": 0
       },
       "lengthMilli": 2000
     }

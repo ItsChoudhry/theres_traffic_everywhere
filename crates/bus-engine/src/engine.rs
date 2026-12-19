@@ -103,8 +103,14 @@ pub fn init_level(level: &LevelDefinition) -> GameState {
     let clamps: Vec<ClampBlockerState> = level
         .clamps
         .iter()
-        .filter(|c| c.remaining_departures > 0)
-        .cloned()
+        .filter(|c| c.remaining_departures > 0 || !c.anchor_vehicle_ids.is_empty())
+        .map(|c| {
+            let mut st = c.clone();
+            if !st.anchor_vehicle_ids.is_empty() {
+                st.remaining_departures = st.anchor_vehicle_ids.len() as u16;
+            }
+            st
+        })
         .collect();
 
     let mut state = GameState {
@@ -387,30 +393,6 @@ fn handle_dispatch(current: &GameState, vehicle_id: &str) -> MoveResult {
                 } else {
                     0
                 }
-            }
-            VehicleKind::FireTruck => {
-                let mut cleared_fog = 0usize;
-                for v in &mut next.vehicles {
-                    if v.fogged {
-                        v.fogged = false;
-                        cleared_fog += 1;
-                        events.push(SimulationEvent::FogCleared {
-                            vehicle_id: v.id.clone(),
-                        });
-                    }
-                }
-                let mut thawed = 0usize;
-                for v in &mut next.vehicles {
-                    if v.frozen_departures > 0 {
-                        v.frozen_departures -= 1;
-                        thawed += 1;
-                        events.push(SimulationEvent::VehicleThawed {
-                            vehicle_id: v.id.clone(),
-                            remaining_departures: v.frozen_departures,
-                        });
-                    }
-                }
-                cleared_fog + thawed
             }
             _ => 0,
         };
@@ -915,6 +897,40 @@ fn flip_spin_vehicles(state: &mut GameState, events: &mut Vec<SimulationEvent>) 
     }
 }
 
+/// Updates rope-tether clamps whose `anchor_vehicle_ids` are non-empty:
+/// each anchor vehicle that has left the lot snaps its tether; once all anchors are cleared,
+/// the rope harness releases cleanly (`ClampReleased`).
+fn update_rope_tether_clamps(state: &mut GameState, events: &mut Vec<SimulationEvent>) {
+    if state.clamps.is_empty() {
+        return;
+    }
+    let mut kept = Vec::with_capacity(state.clamps.len());
+    for mut clamp in std::mem::take(&mut state.clamps) {
+        if clamp.anchor_vehicle_ids.is_empty() {
+            kept.push(clamp);
+            continue;
+        }
+        let prev_len = clamp.anchor_vehicle_ids.len();
+        clamp
+            .anchor_vehicle_ids
+            .retain(|aid| state.vehicles.iter().any(|v| &v.id == aid));
+        let next_len = clamp.anchor_vehicle_ids.len();
+        if next_len == 0 {
+            events.push(SimulationEvent::ClampReleased { clamp_id: clamp.id });
+        } else {
+            clamp.remaining_departures = next_len as u16;
+            if next_len < prev_len {
+                events.push(SimulationEvent::ClampCracked {
+                    clamp_id: clamp.id.clone(),
+                    remaining_departures: clamp.remaining_departures,
+                });
+            }
+            kept.push(clamp);
+        }
+    }
+    state.clamps = kept;
+}
+
 fn settle_board(
     state: &mut GameState,
     vacated_cells: &[GridPoint],
@@ -923,6 +939,7 @@ fn settle_board(
 ) {
     let mut all_vac_cells = vacated_cells.to_vec();
     let mut all_vac_obbs = vacated_obbs.to_vec();
+    update_rope_tether_clamps(state, events);
     trigger_ready_lifts(state, events);
     spawn_ready_garages(state, &mut all_vac_cells, &mut all_vac_obbs, events);
     clear_nearby_fog(state, &all_vac_obbs, events);
@@ -1422,11 +1439,14 @@ fn tick_boulders_on_departure(state: &mut GameState, events: &mut Vec<Simulation
         }
     }
 
-    // Crack/release any active clamp blockers on each vehicle departure!
+    // Crack/release any legacy departure-counted clamp blockers (rope-tether clamps with
+    // non-empty `anchor_vehicle_ids` release strictly when their tethered anchor cars leave!)
     if !state.clamps.is_empty() {
         let mut kept_clamps = Vec::with_capacity(state.clamps.len());
         for mut clamp in std::mem::take(&mut state.clamps) {
-            if clamp.remaining_departures <= 1 {
+            if !clamp.anchor_vehicle_ids.is_empty() {
+                kept_clamps.push(clamp);
+            } else if clamp.remaining_departures <= 1 {
                 events.push(SimulationEvent::ClampReleased { clamp_id: clamp.id });
             } else {
                 clamp.remaining_departures -= 1;

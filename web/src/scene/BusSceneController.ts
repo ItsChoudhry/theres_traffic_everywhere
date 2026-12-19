@@ -3098,8 +3098,7 @@ export class BusSceneController {
           v &&
           ((v.frozenDepartures ?? 0) > 0 ||
             isClamped ||
-            v.kind === 'bulldozer' ||
-            v.kind === 'fireTruck')
+            v.kind === 'bulldozer')
         ) {
           this.callbacks.onTapVehicle(selectedVid);
           return;
@@ -3934,7 +3933,10 @@ export class BusSceneController {
     const sigParts: string[] = [];
     for (const c of activeClamps) {
       const liveTargets = c.targetVehicleIds.filter((vid) => presentIds.has(vid));
-      sigParts.push(`${c.id}:${c.remainingDepartures}:${liveTargets.join(',')}`);
+      const liveAnchors = (c.anchorVehicleIds ?? []).filter((vid) => presentIds.has(vid));
+      sigParts.push(
+        `${c.id}:${c.remainingDepartures}:${liveTargets.join(',')}:${liveAnchors.join(',')}`,
+      );
     }
     const nextSig = `${sigParts.join('|')}|${cellSize.toFixed(4)}`;
     if (nextSig === this.clampsSig) return;
@@ -3943,10 +3945,10 @@ export class BusSceneController {
     if (activeClamps.length === 0) return;
 
     if (!this.clampHubMat) {
-      this.clampHubMat = new THREE.MeshLambertMaterial({ color: 0xd46a3a });
+      this.clampHubMat = new THREE.MeshLambertMaterial({ color: 0xea580c });
     }
     if (!this.clampArmMat) {
-      this.clampArmMat = new THREE.MeshLambertMaterial({ color: 0xb5532a });
+      this.clampArmMat = new THREE.MeshLambertMaterial({ color: 0xf97316 });
     }
 
     for (const clamp of activeClamps) {
@@ -3957,57 +3959,120 @@ export class BusSceneController {
       }
       if (targets.length === 0) continue;
 
-      const centroid = new THREE.Vector3();
-      for (const t of targets) centroid.add(t);
-      centroid.divideScalar(targets.length);
-      const hubY = Math.max(0.68, cellSize * 0.96);
-
-      const group = new THREE.Group();
-      const hub = new THREE.Mesh(
-        new THREE.SphereGeometry(cellSize * 0.28, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.65),
-        this.clampHubMat,
-      );
-      hub.position.set(centroid.x, hubY, centroid.z);
-      group.add(hub);
-
-      const hubBase = new THREE.Mesh(
-        new THREE.CylinderGeometry(cellSize * 0.30, cellSize * 0.32, cellSize * 0.08, 12),
-        this.clampArmMat,
-      );
-      hubBase.position.set(centroid.x, hubY - cellSize * 0.02, centroid.z);
-      group.add(hubBase);
-
-      for (const t of targets) {
-        const targetY = Math.max(0.50, cellSize * 0.68);
-        const start = new THREE.Vector3(centroid.x, hubY, centroid.z);
-        const end = new THREE.Vector3(t.x, targetY, t.z);
-        const dist = start.distanceTo(end);
-        if (dist > 0.05) {
-          const arm = new THREE.Mesh(
-            new THREE.CylinderGeometry(cellSize * 0.065, cellSize * 0.065, dist, 8),
-            this.clampArmMat,
-          );
-          arm.position.copy(start).lerp(end, 0.5);
-          arm.quaternion.setFromUnitVectors(
-            new THREE.Vector3(0, 1, 0),
-            new THREE.Vector3().subVectors(end, start).normalize(),
-          );
-          group.add(arm);
-        }
-        const collar = new THREE.Mesh(
-          new THREE.TorusGeometry(cellSize * 0.20, cellSize * 0.048, 8, 14),
-          this.clampHubMat,
-        );
-        collar.rotation.x = Math.PI / 2;
-        collar.position.set(t.x, targetY, t.z);
-        group.add(collar);
+      const anchors: THREE.Vector3[] = [];
+      for (const aid of clamp.anchorVehicleIds ?? []) {
+        const av = state.vehicles.find((item) => item.id === aid);
+        if (av) anchors.push(this.vehicleCenterToWorld(av, state.grid));
       }
 
-      const badge = new THREE.Sprite(this.getClampBadgeMaterial(clamp.remainingDepartures));
-      badge.scale.set(0.54, 0.54, 1);
-      badge.position.set(centroid.x, hubY + cellSize * 0.58, centroid.z);
-      badge.renderOrder = 26;
-      group.add(badge);
+      const group = new THREE.Group();
+
+      if (anchors.length > 0) {
+        // Authentic Bus Traffic Fever Orange Rope Tether:
+        // Coiled orange rope harness wraps the locked target vehicle with taut rope arms
+        // stretching to each remaining surrounding anchor vehicle.
+        const hubPos = targets[0];
+        const coilBaseY = Math.max(0.46, cellSize * 0.62);
+        const coilRadius = cellSize * 0.34;
+        const coilTube = cellSize * 0.062;
+
+        for (let i = 0; i < 3; i++) {
+          const coil = new THREE.Mesh(
+            new THREE.TorusGeometry(coilRadius * (1 - i * 0.07), coilTube, 8, 18),
+            i % 2 === 0 ? this.clampHubMat : this.clampArmMat,
+          );
+          coil.rotation.x = Math.PI / 2 + (i === 1 ? 0.12 : -0.08);
+          coil.rotation.z = i * 0.35;
+          coil.position.set(hubPos.x, coilBaseY + i * cellSize * 0.085, hubPos.z);
+          group.add(coil);
+        }
+
+        const knotTopY = coilBaseY + cellSize * 0.20;
+        const anchorY = Math.max(0.48, cellSize * 0.64);
+        const start = new THREE.Vector3(hubPos.x, knotTopY, hubPos.z);
+
+        for (const a of anchors) {
+          const end = new THREE.Vector3(a.x, anchorY, a.z);
+          const dist = start.distanceTo(end);
+          if (dist > 0.05) {
+            const rope = new THREE.Mesh(
+              new THREE.CylinderGeometry(cellSize * 0.052, cellSize * 0.052, dist, 8),
+              this.clampArmMat,
+            );
+            rope.position.copy(start).lerp(end, 0.5);
+            rope.quaternion.setFromUnitVectors(
+              new THREE.Vector3(0, 1, 0),
+              new THREE.Vector3().subVectors(end, start).normalize(),
+            );
+            group.add(rope);
+          }
+          const anchorKnot = new THREE.Mesh(
+            new THREE.TorusGeometry(cellSize * 0.19, cellSize * 0.048, 8, 14),
+            this.clampHubMat,
+          );
+          anchorKnot.rotation.x = Math.PI / 2;
+          anchorKnot.position.set(a.x, anchorY, a.z);
+          group.add(anchorKnot);
+        }
+
+        const badge = new THREE.Sprite(this.getClampBadgeMaterial(clamp.remainingDepartures));
+        badge.scale.set(0.54, 0.54, 1);
+        badge.position.set(hubPos.x, knotTopY + cellSize * 0.48, hubPos.z);
+        badge.renderOrder = 26;
+        group.add(badge);
+      } else {
+        // Legacy departure-counted clamp fallback
+        const centroid = new THREE.Vector3();
+        for (const t of targets) centroid.add(t);
+        centroid.divideScalar(targets.length);
+        const hubY = Math.max(0.68, cellSize * 0.96);
+
+        const hub = new THREE.Mesh(
+          new THREE.SphereGeometry(cellSize * 0.28, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.65),
+          this.clampHubMat,
+        );
+        hub.position.set(centroid.x, hubY, centroid.z);
+        group.add(hub);
+
+        const hubBase = new THREE.Mesh(
+          new THREE.CylinderGeometry(cellSize * 0.30, cellSize * 0.32, cellSize * 0.08, 12),
+          this.clampArmMat,
+        );
+        hubBase.position.set(centroid.x, hubY - cellSize * 0.02, centroid.z);
+        group.add(hubBase);
+
+        for (const t of targets) {
+          const targetY = Math.max(0.50, cellSize * 0.68);
+          const start = new THREE.Vector3(centroid.x, hubY, centroid.z);
+          const end = new THREE.Vector3(t.x, targetY, t.z);
+          const dist = start.distanceTo(end);
+          if (dist > 0.05) {
+            const arm = new THREE.Mesh(
+              new THREE.CylinderGeometry(cellSize * 0.065, cellSize * 0.065, dist, 8),
+              this.clampArmMat,
+            );
+            arm.position.copy(start).lerp(end, 0.5);
+            arm.quaternion.setFromUnitVectors(
+              new THREE.Vector3(0, 1, 0),
+              new THREE.Vector3().subVectors(end, start).normalize(),
+            );
+            group.add(arm);
+          }
+          const collar = new THREE.Mesh(
+            new THREE.TorusGeometry(cellSize * 0.20, cellSize * 0.048, 8, 14),
+            this.clampHubMat,
+          );
+          collar.rotation.x = Math.PI / 2;
+          collar.position.set(t.x, targetY, t.z);
+          group.add(collar);
+        }
+
+        const badge = new THREE.Sprite(this.getClampBadgeMaterial(clamp.remainingDepartures));
+        badge.scale.set(0.54, 0.54, 1);
+        badge.position.set(centroid.x, hubY + cellSize * 0.58, centroid.z);
+        badge.renderOrder = 26;
+        group.add(badge);
+      }
 
       this.clampsGroup.add(group);
     }

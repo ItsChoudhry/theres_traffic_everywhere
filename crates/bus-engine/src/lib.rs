@@ -2365,16 +2365,15 @@ mod tests {
     }
 
     #[test]
-    fn fogged_vehicle_clears_on_neighbor_dispatch_and_fire_truck() {
+    fn fogged_vehicle_clears_on_neighbor_dispatch_and_direct_dispatch() {
         let mut level = make_test_level("test-fog", 4, 8, 8);
         let v_clear = make_test_vehicle("clear", VehicleKind::Car, ColorId::Red, 0, 0, Direction::N);
         let mut v_near = make_test_vehicle("near", VehicleKind::Car, ColorId::Blue, 1, 0, Direction::N);
         v_near.fogged = true;
         let mut v_far = make_test_vehicle("far", VehicleKind::Car, ColorId::Green, 6, 0, Direction::N);
         v_far.fogged = true;
-        let ft = make_test_vehicle("ft", VehicleKind::FireTruck, ColorId::Red, 4, 0, Direction::N);
 
-        level.vehicles = vec![v_clear, v_near, v_far, ft];
+        level.vehicles = vec![v_clear, v_near, v_far];
         level.passenger_runs = vec![
             PassengerRun { color: ColorId::Red, count: 8 },
             PassengerRun { color: ColorId::Blue, count: 8 },
@@ -2389,10 +2388,9 @@ mod tests {
         assert!(!s1.state.vehicles.iter().find(|v| v.id == "near").unwrap().fogged);
         assert!(s1.state.vehicles.iter().find(|v| v.id == "far").unwrap().fogged);
 
-        // Dispatching FireTruck clears `far` globally
-        let s2 = apply_action(&s1.state, &GameAction::DispatchVehicle { vehicle_id: "ft".into() });
+        // Dispatching `far` directly clears its own fog and parks it in a bay
+        let s2 = apply_action(&s1.state, &GameAction::DispatchVehicle { vehicle_id: "far".into() });
         assert!(s2.events.iter().any(|e| matches!(e, SimulationEvent::FogCleared { vehicle_id } if vehicle_id == "far")));
-        assert!(!s2.state.vehicles.iter().find(|v| v.id == "far").unwrap().fogged);
     }
 
     #[test]
@@ -2449,37 +2447,88 @@ mod tests {
     }
 
     #[test]
-    fn fire_truck_clears_fog_and_thaws_ice_without_using_bay() {
-        let mut level = make_test_level("test-firetruck", 2, 8, 6);
-        let mut v_fog = make_test_vehicle("fog1", VehicleKind::Car, ColorId::Red, 0, 0, Direction::N);
-        v_fog.fogged = true;
-        let mut v_ice = make_test_vehicle("ice1", VehicleKind::Car, ColorId::Blue, 6, 0, Direction::N);
-        v_ice.frozen_departures = 2;
+    fn fire_truck_parks_in_bay_and_boards_24_red_passengers() {
+        let mut level = make_test_level("test-firetruck-24", 2, 8, 6);
         let ft = make_test_vehicle("ft1", VehicleKind::FireTruck, ColorId::Red, 3, 0, Direction::N);
+        let c1 = make_test_vehicle("c1", VehicleKind::Car, ColorId::Blue, 0, 0, Direction::N);
 
-        level.vehicles = vec![v_fog, v_ice, ft];
+        level.vehicles = vec![ft, c1];
         level.passenger_runs = vec![
+            PassengerRun { color: ColorId::Red, count: 24 },
+            PassengerRun { color: ColorId::Blue, count: 8 },
+        ];
+        assert!(validate_level(&level).valid);
+        assert!(!VehicleKind::FireTruck.is_utility());
+        assert_eq!(VehicleKind::FireTruck.capacity(), 24);
+
+        let s0 = init_level(&level);
+        // Dispatching FireTruck parks in bay 0, boards all 24 Red riders, and departs!
+        let s1 = apply_action(&s0, &GameAction::DispatchVehicle { vehicle_id: "ft1".into() });
+        assert!(s1.changed);
+        assert!(s1.events.iter().any(|e| matches!(
+            e,
+            SimulationEvent::VehicleDispatched { vehicle_id, bay_index: Some(0), .. } if vehicle_id == "ft1"
+        )));
+        assert!(s1.events.iter().any(|e| matches!(
+            e,
+            SimulationEvent::VehicleDeparted { vehicle_id, .. } if vehicle_id == "ft1"
+        )));
+        assert_eq!(s1.state.boarded_passengers, 24);
+
+        let s2 = apply_action(&s1.state, &GameAction::DispatchVehicle { vehicle_id: "c1".into() });
+        assert_eq!(s2.state.status, GameStatus::Won);
+    }
+
+    #[test]
+    fn rope_tether_clamp_releases_only_when_attached_anchor_vehicles_clear() {
+        let mut level = make_test_level("test-rope-tether", 4, 8, 6);
+        level.vehicles = vec![
+            make_test_vehicle("other", VehicleKind::Car, ColorId::Yellow, 0, 0, Direction::N),
+            make_test_vehicle("anch1", VehicleKind::Car, ColorId::Red, 2, 0, Direction::N),
+            make_test_vehicle("anch2", VehicleKind::Car, ColorId::Blue, 4, 0, Direction::N),
+            make_test_vehicle("tied", VehicleKind::Car, ColorId::Green, 6, 0, Direction::N),
+        ];
+        level.clamps = vec![ClampBlockerDefinition {
+            id: "rope1".to_string(),
+            target_vehicle_ids: vec!["tied".to_string()],
+            anchor_vehicle_ids: vec!["anch1".to_string(), "anch2".to_string()],
+            remaining_departures: 2,
+        }];
+        level.passenger_runs = vec![
+            PassengerRun { color: ColorId::Yellow, count: 8 },
             PassengerRun { color: ColorId::Red, count: 8 },
             PassengerRun { color: ColorId::Blue, count: 8 },
+            PassengerRun { color: ColorId::Green, count: 8 },
         ];
         assert!(validate_level(&level).valid);
 
         let s0 = init_level(&level);
-        let s1 = apply_action(&s0, &GameAction::DispatchVehicle { vehicle_id: "ft1".into() });
-        assert!(s1.changed);
-        // No bay occupied
-        assert!(s1.state.bays.iter().all(|b| matches!(b, BaySlot::Empty)));
-        // Fog cleared and ice thawed by 1 (2 -> 1)
-        assert!(!s1.state.vehicles.iter().find(|v| v.id == "fog1").unwrap().fogged);
-        assert_eq!(s1.state.vehicles.iter().find(|v| v.id == "ice1").unwrap().frozen_departures, 1);
-        assert!(s1.events.iter().any(|e| matches!(
-            e,
-            SimulationEvent::UtilityDispatched {
-                vehicle_id,
-                kind: VehicleKind::FireTruck,
-                affected_count: 2
-            } if vehicle_id == "ft1"
-        )));
+        // 'tied' is locked by rope1, while anchors 'anch1' and 'anch2' are free to move!
+        assert!(!get_unblocked_vehicle_ids(&s0).contains(&"tied".to_string()));
+        assert!(get_unblocked_vehicle_ids(&s0).contains(&"anch1".to_string()));
+
+        // Clearing an UNRELATED car ('other') does NOT crack or release the rope tether!
+        let s1 = apply_action(&s0, &GameAction::DispatchVehicle { vehicle_id: "other".into() });
+        assert_eq!(s1.state.clamps.len(), 1);
+        assert_eq!(s1.state.clamps[0].remaining_departures, 2);
+        assert!(!s1.events.iter().any(|e| matches!(e, SimulationEvent::ClampCracked { .. } | SimulationEvent::ClampReleased { .. })));
+
+        // Clearing anchor 1 snaps its tether (2 -> 1)
+        let s2 = apply_action(&s1.state, &GameAction::DispatchVehicle { vehicle_id: "anch1".into() });
+        assert_eq!(s2.state.clamps.len(), 1);
+        assert_eq!(s2.state.clamps[0].remaining_departures, 1);
+        assert_eq!(s2.state.clamps[0].anchor_vehicle_ids, vec!["anch2".to_string()]);
+        assert!(s2.events.iter().any(|e| matches!(e, SimulationEvent::ClampCracked { clamp_id, remaining_departures: 1 } if clamp_id == "rope1")));
+        assert!(!get_unblocked_vehicle_ids(&s2.state).contains(&"tied".to_string()));
+
+        // Clearing anchor 2 unties the rope completely -> 'tied' is immediately FREE!
+        let s3 = apply_action(&s2.state, &GameAction::DispatchVehicle { vehicle_id: "anch2".into() });
+        assert!(s3.state.clamps.is_empty());
+        assert!(s3.events.iter().any(|e| matches!(e, SimulationEvent::ClampReleased { clamp_id } if clamp_id == "rope1")));
+        assert!(get_unblocked_vehicle_ids(&s3.state).contains(&"tied".to_string()));
+
+        let sol = solve_level(&level, 2_000);
+        assert!(sol.solvable);
     }
 
     #[test]
@@ -2494,6 +2543,7 @@ mod tests {
         level.clamps = vec![ClampBlockerDefinition {
             id: "cl1".to_string(),
             target_vehicle_ids: vec!["lockA".to_string(), "lockB".to_string()],
+            anchor_vehicle_ids: vec![],
             remaining_departures: 2,
         }];
         level.passenger_runs = vec![
@@ -2608,6 +2658,7 @@ mod tests {
         level.clamps = vec![ClampBlockerDefinition {
             id: "cl1".into(),
             target_vehicle_ids: vec!["m1".into()],
+            anchor_vehicle_ids: vec![],
             remaining_departures: 1,
         }];
         level.passenger_runs = vec![
@@ -2724,6 +2775,7 @@ mod tests {
         level.clamps = vec![ClampBlockerDefinition {
             id: "cl1".into(),
             target_vehicle_ids: vec!["v1".into(), "v2".into()],
+            anchor_vehicle_ids: vec![],
             remaining_departures: 3,
         }];
         level.passenger_runs = vec![
@@ -2926,5 +2978,57 @@ mod tests {
         assert!(rep.errors.iter().any(|e| e.contains("lengthMilli")));
         assert!(rep.errors.iter().any(|e| e.contains("overlaps lot vehicle")));
         assert!(rep.errors.iter().any(|e| e.contains("permanently blocked by wall")));
+    }
+
+    #[test]
+    fn endless_and_daily_pull_pins_always_start_locked_and_clamps_use_rope_anchors() {
+        let mut saw_pin = 0usize;
+        let mut saw_rope = 0usize;
+        let mut saw_cand = 0usize;
+        for order in 301..=325u32 {
+            let lvl = generate_endless_level(order);
+            assert!(validate_level(&lvl).valid, "endless {order} invalid");
+            if lvl.vehicles.len() != 38 || !lvl.pull_pins.is_empty() || !lvl.clamps.is_empty() || !lvl.lift_platforms.is_empty() {
+                saw_cand += 1;
+            }
+            if !lvl.pull_pins.is_empty() {
+                saw_pin += 1;
+                let st = init_level(&lvl);
+                assert!(
+                    get_pullable_pin_ids(&st).is_empty(),
+                    "endless {order} has Turn-1 pullable pin!"
+                );
+            }
+            for c in &lvl.clamps {
+                saw_rope += 1;
+                assert!(
+                    c.anchor_vehicle_ids.len() >= 2,
+                    "endless {order} clamp {} must use >= 2 rope anchor vehicles",
+                    c.id
+                );
+            }
+        }
+        for day in 1..=20u32 {
+            let lvl = generate_daily_level(20261200 + day);
+            assert!(validate_level(&lvl).valid, "daily {day} invalid");
+            if lvl.vehicles.len() != 38 || !lvl.pull_pins.is_empty() || !lvl.clamps.is_empty() || !lvl.lift_platforms.is_empty() {
+                saw_cand += 1;
+            }
+            if !lvl.pull_pins.is_empty() {
+                saw_pin += 1;
+                let st = init_level(&lvl);
+                assert!(
+                    get_pullable_pin_ids(&st).is_empty(),
+                    "daily {day} has Turn-1 pullable pin!"
+                );
+            }
+            for c in &lvl.clamps {
+                saw_rope += 1;
+                assert!(c.anchor_vehicle_ids.len() >= 2);
+            }
+        }
+        assert!(saw_cand >= 40, "Expected procedural endless/daily candidates, got {saw_cand}/45");
+        assert!(saw_rope > 0, "Expected rope-tether clamps in endless/daily sample (cand={saw_cand} pin={saw_pin})");
+        assert!(saw_pin > 0, "Expected locked pull-pins in endless/daily sample (cand={saw_cand} rope={saw_rope})");
     }
 }

@@ -183,7 +183,8 @@
         "yMilli": 2440,
         "angleDeg": 30
       },
-      "mystery": false
+      "mystery": false,
+      "bidirectional": true
     },
     {
       "id": "v13",
@@ -216,8 +217,8 @@
     },
     {
       "id": "v15",
-      "kind": "fireTruck",
-      "color": "red",
+      "kind": "bus",
+      "color": "pink",
       "x": 8,
       "y": 12,
       "direction": "E",
@@ -226,12 +227,13 @@
         "yMilli": 12047,
         "angleDeg": 30
       },
-      "mystery": false
+      "mystery": false,
+      "frozenDepartures": 4
     },
     {
       "id": "v16",
-      "kind": "bus",
-      "color": "navy",
+      "kind": "fireTruck",
+      "color": "red",
       "x": 10,
       "y": 2,
       "direction": "N",
@@ -240,8 +242,7 @@
         "yMilli": 2133,
         "angleDeg": 300
       },
-      "mystery": false,
-      "bidirectional": true
+      "mystery": false
     },
     {
       "id": "v17",
@@ -284,7 +285,7 @@
         "angleDeg": 210
       },
       "mystery": false,
-      "frozenDepartures": 6
+      "frozenDepartures": 5
     },
     {
       "id": "v20",
@@ -299,7 +300,7 @@
         "angleDeg": 210
       },
       "mystery": false,
-      "frozenDepartures": 6
+      "frozenDepartures": 5
     },
     {
       "id": "v21",
@@ -383,8 +384,7 @@
         "yMilli": 12138,
         "angleDeg": 30
       },
-      "mystery": false,
-      "frozenDepartures": 8
+      "mystery": false
     },
     {
       "id": "v27",
@@ -426,8 +426,7 @@
         "yMilli": 1078,
         "angleDeg": 300
       },
-      "mystery": false,
-      "bidirectional": true
+      "mystery": false
     },
     {
       "id": "v30",
@@ -582,7 +581,8 @@
         "yMilli": 1231,
         "angleDeg": 120
       },
-      "mystery": false
+      "mystery": false,
+      "bidirectional": true
     },
     {
       "id": "v41",
@@ -826,11 +826,11 @@
     },
     {
       "color": "pink",
-      "count": 8
+      "count": 20
     },
     {
       "color": "lavender",
-      "count": 32
+      "count": 24
     },
     {
       "color": "cyan",
@@ -861,24 +861,32 @@
       "count": 12
     },
     {
+      "color": "pink",
+      "count": 12
+    },
+    {
       "color": "navy",
       "count": 8
     },
     {
       "color": "yellow",
-      "count": 56
-    },
-    {
-      "color": "orange",
-      "count": 12
+      "count": 40
     },
     {
       "color": "purple",
       "count": 16
     },
     {
+      "color": "orange",
+      "count": 12
+    },
+    {
       "color": "pink",
       "count": 40
+    },
+    {
+      "color": "red",
+      "count": 12
     },
     {
       "color": "navy",
@@ -909,14 +917,14 @@
       "count": 24
     },
     {
-      "color": "yellow",
+      "color": "purple",
       "count": 12
     }
   ],
   "feederGates": [
     {
       "arm": "right",
-      "unlockAfterBoarded": 564
+      "unlockAfterBoarded": 576
     }
   ],
   "gatedPassengerRuns": [
@@ -925,23 +933,31 @@
       "count": 8
     },
     {
-      "color": "purple",
+      "color": "pink",
       "count": 12
     },
     {
-      "color": "navy",
+      "color": "lavender",
+      "count": 8
+    },
+    {
+      "color": "pink",
+      "count": 12
+    },
+    {
+      "color": "yellow",
+      "count": 24
+    },
+    {
+      "color": "pink",
+      "count": 8
+    },
+    {
+      "color": "red",
       "count": 12
     },
     {
       "color": "pink",
-      "count": 40
-    },
-    {
-      "color": "purple",
-      "count": 8
-    },
-    {
-      "color": "cyan",
       "count": 8
     },
     {
@@ -949,7 +965,7 @@
       "count": 12
     },
     {
-      "color": "orange",
+      "color": "purple",
       "count": 8
     },
     {
@@ -957,15 +973,27 @@
       "count": 12
     },
     {
-      "color": "yellow",
-      "count": 20
+      "color": "cyan",
+      "count": 8
+    },
+    {
+      "color": "purple",
+      "count": 12
+    },
+    {
+      "color": "orange",
+      "count": 8
+    },
+    {
+      "color": "pink",
+      "count": 12
     },
     {
       "color": "brown",
       "count": 12
     },
     {
-      "color": "purple",
+      "color": "pink",
       "count": 12
     },
     {
@@ -973,39 +1001,35 @@
       "count": 16
     },
     {
-      "color": "pink",
+      "color": "yellow",
       "count": 12
-    },
-    {
-      "color": "navy",
-      "count": 8
-    },
-    {
-      "color": "pink",
-      "count": 20
     },
     {
       "color": "green",
       "count": 8
     },
     {
-      "color": "navy",
-      "count": 12
+      "color": "pink",
+      "count": 8
     },
     {
       "color": "purple",
-      "count": 8
+      "count": 16
     },
     {
       "color": "orange",
       "count": 24
     },
     {
+      "color": "yellow",
+      "count": 12
+    },
+    {
       "color": "brown",
       "count": 12
     },
     {
-      "color": "purple",
+      "color": "navy",
       "count": 8
     },
     {

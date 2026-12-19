@@ -133,6 +133,7 @@ export interface LiftPlatformState {
 export interface ClampBlockerState {
   id: string;
   targetVehicleIds: string[];
+  anchorVehicleIds?: string[];
   remainingDepartures: number;
 }
 

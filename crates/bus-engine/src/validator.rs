@@ -510,6 +510,44 @@ pub fn validate_level(level: &LevelDefinition) -> ValidationReport {
         }
     }
 
+    // Clamp / rope tether validation
+    if !level.clamps.is_empty() {
+        let lot_ids: HashSet<&str> = level.vehicles.iter().map(|v| v.id.as_str()).collect();
+        let mut clamp_ids: HashSet<&str> = HashSet::new();
+        for clamp in &level.clamps {
+            if !clamp_ids.insert(clamp.id.as_str()) {
+                errors.push(format!("Duplicate clamp id '{}'", clamp.id));
+            }
+            if clamp.target_vehicle_ids.is_empty() {
+                errors.push(format!("Clamp '{}' has empty targetVehicleIds", clamp.id));
+            }
+            let target_set: HashSet<&str> =
+                clamp.target_vehicle_ids.iter().map(|s| s.as_str()).collect();
+            for tid in &clamp.target_vehicle_ids {
+                if !lot_ids.contains(tid.as_str()) {
+                    errors.push(format!(
+                        "Clamp '{}' targets unknown vehicle '{}'",
+                        clamp.id, tid
+                    ));
+                }
+            }
+            for aid in &clamp.anchor_vehicle_ids {
+                if !lot_ids.contains(aid.as_str()) {
+                    errors.push(format!(
+                        "Clamp '{}' anchors unknown vehicle '{}'",
+                        clamp.id, aid
+                    ));
+                }
+                if target_set.contains(aid.as_str()) {
+                    errors.push(format!(
+                        "Clamp '{}' cannot anchor vehicle '{}' to itself",
+                        clamp.id, aid
+                    ));
+                }
+            }
+        }
+    }
+
     // Chain group sanity
     for (group, count) in &chain_counts {
         if *count < 2 {
@@ -572,7 +610,8 @@ pub fn validate_level(level: &LevelDefinition) -> ValidationReport {
 
 fn strip_for_geometric_check(sim: &mut crate::types::GameState) {
     sim.bays = vec![crate::types::BaySlot::Empty; 64];
-    sim.clamps.clear();
+    // Keep rope-tether clamps active so geometric validation catches any cyclic rope tether!
+    sim.clamps.retain(|c| !c.anchor_vehicle_ids.is_empty());
     for v in &mut sim.vehicles {
         v.ambulance_countdown = None;
         v.frozen_departures = 0;

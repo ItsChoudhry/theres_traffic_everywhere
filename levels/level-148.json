@@ -770,6 +770,10 @@
       "count": 12
     },
     {
+      "color": "red",
+      "count": 24
+    },
+    {
       "color": "navy",
       "count": 12
     },
@@ -912,11 +916,14 @@
     {
       "id": "clamp_1",
       "targetVehicleIds": [
-        "v20",
-        "v19",
+        "v3"
+      ],
+      "anchorVehicleIds": [
+        "v4",
+        "v17",
         "v18"
       ],
-      "remainingDepartures": 10
+      "remainingDepartures": 3
     }
   ],
   "regionTheme": "middle_east"

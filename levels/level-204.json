@@ -251,8 +251,8 @@
     },
     {
       "id": "v16",
-      "kind": "bus",
-      "color": "green",
+      "kind": "fireTruck",
+      "color": "red",
       "x": 4,
       "y": 8,
       "direction": "S",
@@ -294,8 +294,8 @@
     },
     {
       "id": "v19",
-      "kind": "fireTruck",
-      "color": "red",
+      "kind": "bus",
+      "color": "green",
       "x": 2,
       "y": 8,
       "direction": "W",
@@ -898,6 +898,10 @@
       "count": 16
     },
     {
+      "color": "red",
+      "count": 24
+    },
+    {
       "color": "orange",
       "count": 12
     },
@@ -1136,11 +1140,14 @@
     {
       "id": "clamp_1",
       "targetVehicleIds": [
-        "v34",
-        "v21",
-        "v16"
+        "v34"
       ],
-      "remainingDepartures": 10
+      "anchorVehicleIds": [
+        "v21",
+        "v1",
+        "v7"
+      ],
+      "remainingDepartures": 3
     }
   ],
   "regionTheme": "middle_east"

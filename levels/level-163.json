@@ -757,6 +757,10 @@
       "count": 12
     },
     {
+      "color": "red",
+      "count": 24
+    },
+    {
       "color": "cyan",
       "count": 8
     },
@@ -951,11 +955,14 @@
     {
       "id": "clamp_1",
       "targetVehicleIds": [
-        "v30",
-        "v9",
-        "v6"
+        "v12"
       ],
-      "remainingDepartures": 10
+      "anchorVehicleIds": [
+        "v17",
+        "v40",
+        "v4"
+      ],
+      "remainingDepartures": 3
     }
   ],
   "regionTheme": "latin_america"

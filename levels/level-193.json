@@ -149,8 +149,8 @@
     },
     {
       "id": "v10",
-      "kind": "bus",
-      "color": "orange",
+      "kind": "fireTruck",
+      "color": "red",
       "x": 4,
       "y": 1,
       "direction": "E",
@@ -163,8 +163,8 @@
     },
     {
       "id": "v11",
-      "kind": "fireTruck",
-      "color": "red",
+      "kind": "bus",
+      "color": "orange",
       "x": 10,
       "y": 5,
       "direction": "E",
@@ -597,6 +597,10 @@
       "count": 12
     },
     {
+      "color": "red",
+      "count": 24
+    },
+    {
       "color": "navy",
       "count": 8
     },
@@ -754,10 +758,14 @@
     {
       "id": "clamp_1",
       "targetVehicleIds": [
-        "v12",
+        "v12"
+      ],
+      "anchorVehicleIds": [
+        "v26",
+        "v28",
         "v4"
       ],
-      "remainingDepartures": 10
+      "remainingDepartures": 3
     }
   ],
   "regionTheme": "south_asia"

@@ -511,7 +511,7 @@
   "passengerRuns": [
     {
       "color": "red",
-      "count": 24
+      "count": 48
     },
     {
       "color": "blue",
@@ -785,11 +785,13 @@
     {
       "id": "clamp_1",
       "targetVehicleIds": [
-        "v25",
-        "v27",
-        "v31"
+        "v7"
       ],
-      "remainingDepartures": 8
+      "anchorVehicleIds": [
+        "v15",
+        "v5"
+      ],
+      "remainingDepartures": 2
     }
   ],
   "regionTheme": "middle_east"

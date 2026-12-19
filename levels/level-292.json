@@ -60,8 +60,8 @@
     },
     {
       "id": "v3",
-      "kind": "fireTruck",
-      "color": "red",
+      "kind": "bus",
+      "color": "lavender",
       "x": 1,
       "y": 11,
       "direction": "S",
@@ -146,8 +146,8 @@
     },
     {
       "id": "v9",
-      "kind": "bus",
-      "color": "lavender",
+      "kind": "fireTruck",
+      "color": "red",
       "x": 3,
       "y": 8,
       "direction": "N",
@@ -964,6 +964,10 @@
       "count": 12
     },
     {
+      "color": "red",
+      "count": 24
+    },
+    {
       "color": "navy",
       "count": 12
     },
@@ -1232,10 +1236,14 @@
     {
       "id": "clamp_1",
       "targetVehicleIds": [
-        "v26",
-        "v19"
+        "v26"
       ],
-      "remainingDepartures": 9
+      "anchorVehicleIds": [
+        "v34",
+        "v19",
+        "v38"
+      ],
+      "remainingDepartures": 3
     }
   ],
   "regionTheme": "america"

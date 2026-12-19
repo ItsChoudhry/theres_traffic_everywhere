@@ -92,12 +92,12 @@ impl VehicleKind {
             VehicleKind::Limo => 24,
             VehicleKind::Ambulance => 8,
             VehicleKind::Bulldozer => 0,
-            VehicleKind::FireTruck => 0,
+            VehicleKind::FireTruck => 24,
         }
     }
 
     pub const fn is_utility(self) -> bool {
-        matches!(self, VehicleKind::Bulldozer | VehicleKind::FireTruck)
+        matches!(self, VehicleKind::Bulldozer)
     }
 }
 
@@ -275,6 +275,10 @@ pub type LiftPlatformState = LiftPlatformDefinition;
 pub struct ClampBlockerDefinition {
     pub id: String,
     pub target_vehicle_ids: Vec<String>,
+    /// Surrounding anchor vehicles holding the orange rope tether taut; clearing all of them
+    /// unties and releases `target_vehicle_ids`. When empty, falls back to departure count.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub anchor_vehicle_ids: Vec<String>,
     pub remaining_departures: u16,
 }
 

@@ -232,8 +232,8 @@
     },
     {
       "id": "v15",
-      "kind": "bus",
-      "color": "navy",
+      "kind": "fireTruck",
+      "color": "red",
       "x": 3,
       "y": 4,
       "direction": "E",
@@ -451,8 +451,8 @@
     },
     {
       "id": "v30",
-      "kind": "fireTruck",
-      "color": "red",
+      "kind": "bus",
+      "color": "navy",
       "x": 0,
       "y": 5,
       "direction": "S",
@@ -968,6 +968,10 @@
     {
       "color": "purple",
       "count": 8
+    },
+    {
+      "color": "red",
+      "count": 24
     }
   ],
   "boosters": {
@@ -991,11 +995,14 @@
     {
       "id": "clamp_1",
       "targetVehicleIds": [
-        "v10",
-        "v5",
-        "v17"
+        "v10"
       ],
-      "remainingDepartures": 10
+      "anchorVehicleIds": [
+        "v17",
+        "v11",
+        "v3"
+      ],
+      "remainingDepartures": 3
     }
   ],
   "regionTheme": "america"

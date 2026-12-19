@@ -9,7 +9,7 @@ LEVELS_DIR = ROOT / "levels"
 
 ALL_COLORS = ["red", "blue", "cyan", "yellow", "green", "purple", "orange", "pink", "teal", "brown", "navy", "lavender"]
 TRACK_SHAPES = ["oval", "capsule", "heart", "arch", "kidney"]
-UTILITY_KINDS = ("bulldozer", "fireTruck")
+UTILITY_KINDS = ("bulldozer",)
 
 # Exact OBB extents matching crates/bus-engine/src/obb.rs
 OBB_DIMS = {
@@ -20,7 +20,7 @@ OBB_DIMS = {
     "limo": (0.42, 1.88, 4, 24),
     "ambulance": (0.40, 0.84, 2, 8),
     "bulldozer": (0.40, 0.82, 2, 0),
-    "fireTruck": (0.42, 1.34, 3, 0),
+    "fireTruck": (0.42, 1.34, 3, 24),
 }
 
 
@@ -2008,13 +2008,19 @@ def place_locked_pull_pins(
                         continue
                     blk_bonus = 6 if len(p_blk) in (1, 2) else 2
                     pin_cands.append((gated_total + blk_bonus, len(v_blk), -len(p_blk), length, x_cur, y_cur, ang_pin, p_obb, set(p_blk), v_blk))
+                    if len(pin_cands) >= want_pull_pins * 4:
+                        break
+                if len(pin_cands) >= want_pull_pins * 4:
+                    break
                 x_cur += 0.50
+            if len(pin_cands) >= want_pull_pins * 4:
+                break
             y_cur += 0.50
 
         x_cur = 1.0
-        while x_cur <= w - 1.0:
+        while x_cur <= w - 1.0 and len(pin_cands) < want_pull_pins * 4:
             y_cur = hl + 0.35
-            while y_cur <= h - hl - 0.35:
+            while y_cur <= h - hl - 0.35 and len(pin_cands) < want_pull_pins * 4:
                 for ang_pin in (90, 270):
                     key = (int(round(x_cur * 20)), int(round(y_cur * 20)), ang_pin, int(round(length * 10)))
                     if key in seen_slots:
@@ -2096,6 +2102,192 @@ def place_locked_pull_pins(
             "lengthMilli": int(round(length * 1000)),
         })
     return pull_pins
+
+
+def place_rope_tether_clamps(
+    vehicles: list[dict],
+    garages: list[dict],
+    w: int,
+    h: int,
+    want_clamps: int,
+    excluded_target_vidxs: set[int] | None = None,
+    excluded_anchor_vidxs: set[int] | None = None,
+    pull_pins: list[dict] | None = None,
+) -> list[dict]:
+    """Place up to `want_clamps` authentic Bus Traffic Fever orange rope-tether clamps.
+
+    Each clamp wraps 1 locked target vehicle in coiled orange rope and tethers it to
+    2..3 nearby surrounding anchor vehicles that can ALL exit BEFORE the target (zero cycles!).
+    """
+    if want_clamps <= 0 or len(vehicles) < 10:
+        return []
+
+    excluded_targets = excluded_target_vidxs or set()
+    excluded_anchors = excluded_anchor_vidxs or set()
+
+    coords: list[tuple[float, float, float]] = []
+    veh_obbs = []
+    for v in vehicles:
+        if "pose" in v and v["pose"] is not None:
+            cx = v["pose"]["xMilli"] / 1000.0
+            cy = v["pose"]["yMilli"] / 1000.0
+            ang = v["pose"]["angleDeg"]
+        elif "cx" in v and "cy" in v:
+            cx, cy, ang = v["cx"], v["cy"], v["angle"]
+        else:
+            kind = v["kind"]
+            length = OBB_DIMS[kind][2]
+            d = v["direction"]
+            if d in ("N", "S"):
+                cx = v["x"] + 0.5
+                cy = v["y"] + length * 0.5
+            else:
+                cx = v["x"] + length * 0.5
+                cy = v["y"] + 0.5
+            ang = {"E": 0, "S": 90, "W": 180, "N": 270}[d]
+        coords.append((cx, cy, ang))
+        veh_obbs.append(make_obb(cx, cy, ang, v["kind"]))
+
+    n = len(vehicles)
+    # Direct blocking graph: blockers[i] = vehicles blocking i along i's forward exit ray
+    blockers: list[set[int]] = [set() for _ in range(n)]
+    for i in range(n):
+        for j in range(n):
+            if i != j and swept_hit(veh_obbs[i], veh_obbs[j]) is not None:
+                blockers[i].add(j)
+
+    # Also account for garages & pull-pins if present when computing topological peel order
+    pin_obbs = []
+    pin_blockers: list[set[int]] = []
+    pin_blocked_vehs: list[set[int]] = []
+    for p in (pull_pins or []):
+        p_obb = make_pin_obb(
+            p["pose"]["xMilli"] / 1000.0,
+            p["pose"]["yMilli"] / 1000.0,
+            p["pose"]["angleDeg"],
+            length=p.get("lengthMilli", 2400) / 1000.0,
+            hw=0.20,
+        )
+        pin_obbs.append(p_obb)
+        pin_blockers.append({i for i, vo in enumerate(veh_obbs) if swept_hit(p_obb, vo) is not None})
+        pin_blocked_vehs.append({i for i, vo in enumerate(veh_obbs) if swept_hit(vo, p_obb) is not None})
+
+    # Transitive prerequisites: prereqs[i] = set of vehicles that must exit before i (ignoring spin)
+    prereqs: list[set[int]] = [set() for _ in range(n)]
+    for i in range(n):
+        seen = set()
+        stack = list(blockers[i])
+        while stack:
+            cur = stack.pop()
+            if cur in seen:
+                continue
+            seen.add(cur)
+            for nb in blockers[cur]:
+                if nb not in seen:
+                    stack.append(nb)
+        prereqs[i] = seen
+
+    def can_peel_all_with_clamps(extra_clamps: list[tuple[int, list[int]]]) -> bool:
+        """Verify acyclic geometric peel when every clamped target waits for all its anchors."""
+        clamp_req: dict[int, set[int]] = {t: set(ancs) for t, ancs in extra_clamps}
+        peeled: set[int] = set()
+        pulled_pins: set[int] = set()
+        while True:
+            prog = False
+            for pi in range(len(pin_obbs)):
+                if pi in pulled_pins:
+                    continue
+                if pin_blockers[pi].issubset(peeled):
+                    pulled_pins.add(pi)
+                    prog = True
+            for i in range(n):
+                if i in peeled:
+                    continue
+                if not blockers[i].issubset(peeled):
+                    continue
+                if any(i in pin_blocked_vehs[pi] for pi in range(len(pin_obbs)) if pi not in pulled_pins):
+                    continue
+                if i in clamp_req and not clamp_req[i].issubset(peeled):
+                    continue
+                peeled.add(i)
+                prog = True
+            if not prog:
+                break
+        return len(peeled) == n
+
+    # Candidate target vehicles: central/mid-late standard vehicles
+    target_pool = [
+        i for i in range(n)
+        if i not in excluded_targets
+        and vehicles[i]["kind"] in ("car", "van", "bus", "coach", "fireTruck")
+        and not vehicles[i].get("bidirectional")
+        and not vehicles[i].get("frozenDepartures")
+        and vehicles[i].get("ambulanceCountdown") is None
+        and not vehicles[i].get("chainGroup")
+    ]
+    # Prefer central vehicles (visually iconic orange coiled harness!) with buses/vans/fireTrucks first
+    target_pool.sort(
+        key=lambda i: (
+            0 if vehicles[i]["kind"] in ("bus", "van", "fireTruck") else 1,
+            math.hypot(coords[i][0] - w * 0.5, coords[i][1] - h * 0.5),
+        )
+    )
+
+    chosen_pairs: list[tuple[int, list[int]]] = []
+    used_vidxs: set[int] = set()
+
+    for t_vi in target_pool:
+        if len(chosen_pairs) >= want_clamps:
+            break
+        if t_vi in used_vidxs:
+            continue
+        tx, ty, _ = coords[t_vi]
+
+        # Surrounding anchor candidates: nearby vehicles NOT blocked by `t_vi` (directly or transitively)
+        anchor_cands = []
+        for a_vi in range(n):
+            if a_vi == t_vi or a_vi in used_vidxs or a_vi in excluded_anchors:
+                continue
+            av = vehicles[a_vi]
+            if av["kind"] in UTILITY_KINDS:
+                continue
+            if av.get("bidirectional") or av.get("frozenDepartures") or av.get("ambulanceCountdown") is not None:
+                continue
+            if t_vi in prereqs[a_vi]:
+                continue
+            dist = math.hypot(coords[a_vi][0] - tx, coords[a_vi][1] - ty)
+            if dist <= 3.6:
+                # Prefer close surrounding vehicles (especially direct blockers or immediate neighbors)
+                is_dir_blk = 0 if a_vi in blockers[t_vi] else 1
+                anchor_cands.append((dist + is_dir_blk * 0.35, dist, a_vi))
+        anchor_cands.sort(key=lambda item: (item[0], item[1]))
+        if len(anchor_cands) < 2:
+            continue
+
+        # Try 3 anchors first (authentic Bus Traffic Fever spider-rope look), fall back to 2 anchors
+        picked_anchors = None
+        for k in (3, 2):
+            if len(anchor_cands) < k:
+                continue
+            ancs = [item[2] for item in anchor_cands[:k]]
+            if can_peel_all_with_clamps(chosen_pairs + [(t_vi, ancs)]):
+                picked_anchors = ancs
+                break
+
+        if picked_anchors is not None:
+            chosen_pairs.append((t_vi, picked_anchors))
+            used_vidxs.add(t_vi)
+            used_vidxs.update(picked_anchors)
+
+    out_clamps = []
+    for idx, (t_vi, ancs) in enumerate(chosen_pairs, start=1):
+        out_clamps.append({
+            "id": f"clamp_{idx}",
+            "targetVehicleIds": [vehicles[t_vi]["id"]],
+            "anchorVehicleIds": [vehicles[a]["id"] for a in ancs],
+            "remainingDepartures": len(ancs),
+        })
+    return out_clamps
 
 
 def generate_shaped_level(cfg):
@@ -2739,11 +2931,12 @@ def generate_shaped_level(cfg):
                 utility_vidxs.add(v_idx)
                 placed_bd += 1
 
-        if want_fire_trucks > 0 and (want_fog_count > 0 or want_frozen > 0):
+        if want_fire_trucks > 0:
             ft_cands = [
                 (pos, v_idx)
                 for pos, v_idx in enumerate(order)
                 if vehicles[v_idx]["kind"] == "bus"
+                and len(direct_blockers[v_idx]) >= 1
                 and v_idx not in opening_target_set
                 and v_idx not in opening_blockers
                 and v_idx not in ambulance_indices
@@ -2760,7 +2953,6 @@ def generate_shaped_level(cfg):
                     break
                 vehicles[v_idx]["kind"] = "fireTruck"
                 vehicles[v_idx]["color"] = "red"
-                utility_vidxs.add(v_idx)
                 placed_ft += 1
     except Exception:
         pass
@@ -3377,67 +3569,34 @@ def generate_shaped_level(cfg):
     except Exception:
         pass
 
-    # 8d. Assign Wheel Clamps (`0..1`) locking 2-3 adjacent central vehicles until `remainingDepartures`!
+    # 8d. Assign Orange Rope Tether Clamps (`0..1`) wrapping 1 central target vehicle
+    # and tethering it to 2-3 nearby surrounding anchor vehicles!
     clamps = []
     try:
         if want_clamps > 0 and len(order) >= 14:
-            clamped_vidxs = set()
-            clamp_pool = [
-                vi for vi in order
-                if vehicles[vi]["kind"] in ("car", "van", "bus", "coach")
-                and vi not in opening_target_set
-                and vi not in opening_blockers
-                and vi not in utility_vidxs
-                and vi not in ambulance_indices
-                and vi not in amb_all_prereqs
-                and vi not in frozen_vidxs
-                and vi not in garage_trigger_idx
-                and vi not in lift_top_vidxs
-                and vi not in used_chain
-                and pos_by_vidx[vi] >= 6
-            ]
-            # Prefer vehicles near the center, favoring buses/vans
-            clamp_pool.sort(
-                key=lambda i: (
-                    0 if vehicles[i]["kind"] in ("bus", "van") else 1,
-                    math.hypot(vehicles[i]["cx"] - w * 0.5, vehicles[i]["cy"] - h * 0.5),
-                )
+            excluded_clamp_targets = (
+                opening_target_set
+                | opening_blockers
+                | utility_vidxs
+                | ambulance_indices
+                | amb_all_prereqs
+                | frozen_vidxs
+                | garage_trigger_idx
+                | lift_top_vidxs
+                | used_chain
+                | {vi for vi in order if pos_by_vidx[vi] < 5}
             )
-            for seed_vi in clamp_pool:
-                if len(clamps) >= want_clamps:
-                    break
-                if seed_vi in clamped_vidxs:
-                    continue
-                sv = vehicles[seed_vi]
-                adj = [
-                    vi for vi in clamp_pool
-                    if vi != seed_vi
-                    and vi not in clamped_vidxs
-                    and math.hypot(vehicles[vi]["cx"] - sv["cx"], vehicles[vi]["cy"] - sv["cy"]) <= 2.25
-                ]
-                adj.sort(key=lambda vi: math.hypot(vehicles[vi]["cx"] - sv["cx"], vehicles[vi]["cy"] - sv["cy"]))
-                if not adj:
-                    continue
-                group = [seed_vi] + adj[:2]  # 2-3 adjacent vehicles
-                group_set = set(group)
-                min_pos = min(pos_by_vidx[i] for i in group)
-                safe_earlier = sum(
-                    1 for ep in range(min_pos)
-                    if order[ep] not in group_set
-                    and order[ep] not in clamped_vidxs
-                    and order[ep] not in frozen_vidxs
-                    and order[ep] not in utility_vidxs
-                    and order[ep] not in used_chain
-                    and not (group_set & prereqs[order[ep]])
-                )
-                if safe_earlier >= 6:
-                    rem_deps = min(10, safe_earlier - 2)
-                    clamps.append({
-                        "id": f"clamp_{len(clamps) + 1}",
-                        "targetVehicleIds": [vehicles[i]["id"] for i in group],
-                        "remainingDepartures": rem_deps,
-                    })
-                    clamped_vidxs.update(group)
+            excluded_clamp_anchors = utility_vidxs | frozen_vidxs | ambulance_indices | used_chain
+            clamps = place_rope_tether_clamps(
+                vehicles,
+                garages,
+                w,
+                h,
+                want_clamps,
+                excluded_target_vidxs=excluded_clamp_targets,
+                excluded_anchor_vidxs=excluded_clamp_anchors,
+                pull_pins=pull_pins,
+            )
     except Exception:
         clamps = []
 

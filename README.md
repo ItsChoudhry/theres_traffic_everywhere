@@ -5,22 +5,22 @@ A little 3D crowd-matching parking-jam puzzle game I built for my wife and her f
 <p align="center">
   <img src="docs/screenshots/menu.png" alt="Main Menu" width="30%" />
   &nbsp;
-  <img src="docs/screenshots/gameplay.gif" alt="Gameplay demo" width="30%" />
+  <img src="docs/screenshots/gameplay.gif" alt="Gameplay demo — South Asia Level 7" width="30%" />
   &nbsp;
-  <img src="docs/screenshots/south-asia.png" alt="South Asia — Level 7" width="30%" />
+  <img src="docs/screenshots/east-asia.png" alt="East Asia — Level 35" width="30%" />
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/desktop-america.png" alt="America — Level 33" width="94%" />
+  <img src="docs/screenshots/desktop-america.png" alt="America — Level 120" width="94%" />
 </p>
 
 ## What's in it
 
-- **300 levels + endless mode (`Lv 301+`)** cycling through 6 regions (East Asia, South Asia, Middle East, Africa, Latin America, America) with custom Blender `.glb` vehicles, scenery, ground art, 10 loop track shapes, and 28 base silhouettes + symmetry/cutout variants (`298/300` unique layouts), lazy-loaded per level.
-- **Daily Challenge & Daily Board** — one shared puzzle per day (UTC-seeded in Rust/WASM), 1 try only, with mid-game resume and a private Daily Leaderboard ordered by first to clear (showing grade, run time, and finish clock time).
+- **300 levels + procedural endless mode (`Lv 301+`)** cycling through 6 regions (East Asia, South Asia, Middle East, Africa, Latin America, America) with custom Blender `.glb` vehicles, scenery, ground art, 10 loop track shapes, and 28 base silhouettes + symmetry/cutout variants (plus procedural silhouette masks in Endless & Daily), lazy-loaded per level.
+- **Daily Challenge & Daily Board** — one shared procedural puzzle per day (UTC-seeded in Rust/WASM), 1 try only, with mid-game resume and a private Daily Leaderboard ordered by first to clear (showing grade, run time, and finish clock time).
 - **Shareable Victory Cards** — generates an image-only `1080×1350` PNG card for any cleared level or Daily (showing grade, time, moves, and Daily finish rank, with no invite links) that opens your phone's native share sheet for WhatsApp, Snapchat, or Stories.
-- **Solver-checked puzzles & live timer** — every campaign level is solvable without boosters, with a live pause/resume HUD timer, `A+` / `A` / `B` / `C` grades based on extra bays unlocked, plus Undo, Shuffle, and an off-thread Hint button.
-- **12 colors & progressive mechanics (all introduced by Lv 120)** — mystery `?` cars, disappearing & wide multi-lane mega-tunnel garages (which clear once their final car enters a bay), boulder-locked bays, frozen vehicles, VIP limos, countdown ambulances, boom gates, golden chained convoys, 180° spin-on-park `↻` cars, golden pull-pins, 2-layer underground lift platforms, smoke fog clouds, bulldozers, fire trucks, and wheel clamps.
+- **Solver-checked puzzles & live timer** — every campaign, daily, and endless level is verified solvable without boosters, with a live pause/resume HUD timer, `A+` / `A` / `B` / `C` grades based on extra bays unlocked, plus Undo, Shuffle, and an off-thread Hint button.
+- **12 colors & progressive mechanics (all introduced by Lv 120)** — mystery `?` cars, disappearing & wide multi-lane mega-tunnel garages (clearing once their final car enters a bay), boulder-locked bays, frozen vehicles, VIP limos, countdown ambulances, boom gates, golden chained convoys, 180° spin-on-park `↻` cars, two-step locked pull-pins, 2-layer underground lift platforms, smoke fog clouds, boulder-smashing bulldozers, 24-seat red fire trucks, and orange rope tethers (tying a locked vehicle to 2–3 surrounding anchor cars).
 - **Synthesized regional audio** — Web Audio synth (no audio files) with a different scale, instrument feel, and bay drum per region.
 - **Works on any screen** — fills the viewport on phones, tablets, and desktops, with an offline PWA service worker.
 - **Optional save sync** — tiny Rust + SQLite backend (`crates/bus-server`) so players can sign in with a Name + PIN, keep progress across devices, and appear on the Daily Board.

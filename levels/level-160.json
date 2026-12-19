@@ -928,6 +928,10 @@
       "count": 12
     },
     {
+      "color": "red",
+      "count": 24
+    },
+    {
       "color": "cyan",
       "count": 12
     },
@@ -1268,11 +1272,14 @@
     {
       "id": "clamp_1",
       "targetVehicleIds": [
-        "v31",
-        "v35",
-        "v38"
+        "v31"
       ],
-      "remainingDepartures": 10
+      "anchorVehicleIds": [
+        "v35",
+        "v38",
+        "v24"
+      ],
+      "remainingDepartures": 3
     }
   ],
   "regionTheme": "africa"
