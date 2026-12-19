@@ -2,8 +2,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use bus_engine::{
-    apply_action, generate_daily_level, generate_endless_level, get_unblocked_vehicle_ids,
-    init_level,
+    apply_action, generate_daily_level, generate_endless_level, get_pullable_pin_ids,
+    get_unblocked_vehicle_ids, init_level,
     obb::{normalize_pose, obb_overlap, Obb2D},
     solve_level, validate_level, BiomeTheme, ColorId, Difficulty, GameAction, GameStatus,
     GarageState, LevelDefinition, SimulationEvent, VehicleKind, VehicleState,
@@ -212,6 +212,22 @@ fn all_campaign_levels_are_valid_and_solver_verified_without_boosters() {
                 instant_matches, 0,
                 "{filename} ('{}') broke Turn-1 Opening Color Lock ({instant_matches} unblocked outer vehicles match initial active_loop!)",
                 level.title
+            );
+        }
+
+        // Verify Lv 55 debuts locked Pull-Pins, and NO campaign pull-pin starts Turn-1 pullable!
+        if level.order == 55 {
+            assert!(
+                !level.pull_pins.is_empty(),
+                "Lv 55 must debut locked Pull-Pins"
+            );
+        }
+        if !level.pull_pins.is_empty() {
+            let t1_pullable = get_pullable_pin_ids(&init_state);
+            assert!(
+                t1_pullable.is_empty(),
+                "{filename} has Turn-1 pullable pin(s) {:?} — every pull-pin must start locked behind blocking vehicles!",
+                t1_pullable
             );
         }
 

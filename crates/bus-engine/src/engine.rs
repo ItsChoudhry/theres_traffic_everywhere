@@ -500,7 +500,8 @@ fn handle_pull_pin(current: &GameState, pin_id: &str) -> MoveResult {
     let mut events = vec![SimulationEvent::PinPulled {
         pin_id: pin_id.to_string(),
     }];
-    tick_ambulance_countdowns(&mut next, &mut events);
+    // Pulling a pin is a free spatial unlock: it consumes 0 bays, does NOT spin ↻ cars,
+    // and does NOT burn emergency ambulance countdown turns!
     settle_board(&mut next, &[], &[], &mut events);
 
     MoveResult {
@@ -1478,11 +1479,16 @@ fn evaluate_terminal_status(state: &mut GameState, events: &mut Vec<SimulationEv
     }
 
     let empty_bays = count_empty_bays(&state.bays);
+    let any_boulder_bay = state
+        .bays
+        .iter()
+        .any(|b| matches!(b, BaySlot::Boulder { .. }));
     let any_pullable_pin = state.pull_pins.iter().any(|p| is_pin_pullable(state, p));
 
     if !state.vehicles.is_empty() {
         let mut any_geometrically_free = false;
         let mut any_legally_dispatchable = false;
+        let mut can_open_boulder_bay = false;
 
         let mut checked_groups = HashSet::new();
         for vehicle in &state.vehicles {
@@ -1501,13 +1507,32 @@ fn evaluate_terminal_status(state: &mut GameState, events: &mut Vec<SimulationEv
                 continue;
             }
             let is_utility = group.len() == 1 && group[0].kind.is_utility();
+            let is_useful_dozer =
+                group.len() == 1 && group[0].kind == VehicleKind::Bulldozer && any_boulder_bay;
             if resolve_group_exit_order(state, &group).is_ok() {
                 any_geometrically_free = true;
-                if is_utility || group.len() <= empty_bays {
+                if is_useful_dozer {
+                    can_open_boulder_bay = true;
+                    any_legally_dispatchable = true;
+                    break;
+                }
+                if empty_bays > 0 && (is_utility || group.len() <= empty_bays) {
                     any_legally_dispatchable = true;
                     break;
                 }
             }
+        }
+
+        // If all bays are full (and no parked car matched the loop), only an unblocked Bulldozer
+        // with an active boulder bay can actually free a bay; pullable pins / other utilities
+        // cannot free a bay, so BaysFull must trigger immediately!
+        if empty_bays == 0 && !can_open_boulder_bay {
+            state.status = GameStatus::Lost;
+            state.loss_reason = Some(LossReason::BaysFull);
+            events.push(SimulationEvent::LevelLost {
+                reason: LossReason::BaysFull,
+            });
+            return;
         }
 
         if !any_legally_dispatchable && !any_pullable_pin {
@@ -1520,7 +1545,7 @@ fn evaluate_terminal_status(state: &mut GameState, events: &mut Vec<SimulationEv
             state.loss_reason = Some(reason);
             events.push(SimulationEvent::LevelLost { reason });
         }
-    } else if empty_bays == 0 && !any_pullable_pin {
+    } else if empty_bays == 0 {
         state.status = GameStatus::Lost;
         state.loss_reason = Some(LossReason::BaysFull);
         events.push(SimulationEvent::LevelLost {

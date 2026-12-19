@@ -1,8 +1,12 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::engine::{garage_spawn_anchor, init_level, vehicle_state_from_def};
-use crate::obb::{freeform_garage_spawn_pose, normalize_pose, obb_overlap, Obb2D};
-use crate::types::{ColorId, GridPoint, LevelDefinition, ValidationReport, VehicleState};
+use crate::obb::{
+    freeform_garage_spawn_pose, normalize_pose, obb_overlap, swept_obb_hit_distance, Obb2D,
+};
+use crate::types::{
+    ColorId, GridPoint, LevelDefinition, PullPinState, ValidationReport, VehicleState,
+};
 
 /// Performs static structural, conservation, and geometric validation on a level definition.
 pub fn validate_level(level: &LevelDefinition) -> ValidationReport {
@@ -406,6 +410,103 @@ pub fn validate_level(level: &LevelDefinition) -> ValidationReport {
                     }
                 }
             }
+        }
+    }
+
+    // Pull-pins: unique IDs, valid length & bounds, zero overlap with walls/garages/vehicles/pins,
+    // and never permanently blocked along their pull ray by a static wall.
+    if !level.pull_pins.is_empty() {
+        let mut pin_ids: HashSet<String> = HashSet::new();
+        let mut pin_obbs: Vec<(String, Obb2D)> = Vec::new();
+        let veh_obbs: Vec<(String, Obb2D)> = level
+            .vehicles
+            .iter()
+            .map(|v| (v.id.clone(), Obb2D::from_vehicle(&vehicle_state_from_def(v))))
+            .collect();
+        let gar_obbs: Vec<(String, Obb2D)> = level
+            .garages
+            .iter()
+            .map(|g| {
+                let gs = crate::types::GarageState {
+                    id: g.id.clone(),
+                    x: g.x,
+                    y: g.y,
+                    exit_direction: g.exit_direction,
+                    pose: g.pose.map(normalize_pose),
+                    wide_group: g.wide_group.clone(),
+                    queue: vec![],
+                    pending_clear_vehicle_id: None,
+                };
+                (g.id.clone(), Obb2D::from_garage(&gs))
+            })
+            .collect();
+        let wall_obbs: Vec<(GridPoint, Obb2D)> = level
+            .walls
+            .iter()
+            .map(|&w| (w, Obb2D::from_grid_cell(w)))
+            .collect();
+
+        for pin in &level.pull_pins {
+            if !pin_ids.insert(pin.id.clone()) {
+                errors.push(format!("Duplicate pullPin id '{}'", pin.id));
+            }
+            if pin.length_milli < 500 {
+                errors.push(format!(
+                    "pullPin '{}' lengthMilli={} must be >= 500",
+                    pin.id, pin.length_milli
+                ));
+            }
+            let ps = PullPinState {
+                id: pin.id.clone(),
+                pose: normalize_pose(pin.pose),
+                length_milli: pin.length_milli,
+            };
+            let p_obb = Obb2D::from_pin(&ps);
+            let min_b = -0.60;
+            let max_x = level.grid.width as f64 + 0.60;
+            let max_y = level.grid.height as f64 + 0.60;
+            for (cx, cy) in p_obb.corners() {
+                if cx < min_b || cy < min_b || cx > max_x || cy > max_y {
+                    errors.push(format!(
+                        "pullPin '{}' corner ({:.2}, {:.2}) is out of {}x{} bounds",
+                        pin.id, cx, cy, level.grid.width, level.grid.height
+                    ));
+                    break;
+                }
+            }
+            for (vid, vo) in &veh_obbs {
+                if obb_overlap(&p_obb, vo, 0.02) {
+                    errors.push(format!(
+                        "pullPin '{}' overlaps lot vehicle '{}'",
+                        pin.id, vid
+                    ));
+                }
+            }
+            for (gid, go) in &gar_obbs {
+                if obb_overlap(&p_obb, go, 0.02) {
+                    errors.push(format!("pullPin '{}' overlaps garage '{}'", pin.id, gid));
+                }
+            }
+            for (w, wo) in &wall_obbs {
+                if obb_overlap(&p_obb, wo, 0.02) {
+                    errors.push(format!(
+                        "pullPin '{}' overlaps wall ({},{})",
+                        pin.id, w.x, w.y
+                    ));
+                }
+                if swept_obb_hit_distance(&p_obb, wo).is_some() {
+                    errors.push(format!(
+                        "pullPin '{}' pull ray is permanently blocked by wall ({},{})",
+                        pin.id, w.x, w.y
+                    ));
+                }
+            }
+            for (oid, oo) in &pin_obbs {
+                if obb_overlap(&p_obb, oo, 0.02) {
+                    errors.push(format!("pullPin '{}' overlaps pullPin '{}'", pin.id, oid));
+                }
+            }
+            pin_obbs.push((pin.id.clone(), p_obb));
         }
     }
 

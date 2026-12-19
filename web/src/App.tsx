@@ -67,7 +67,7 @@ const LEVEL_ONBOARDING_HINTS: Record<number, string> = {
   33: 'Frozen cars thaw as full buses depart!',
   35: 'Spin ↻ cars rotate 180° every time you park a vehicle in a bay!',
   38: 'Boom gates lift once enough riders board!',
-  55: 'Tap golden Pull-Pins to slide them out and open blocked lanes!',
+  55: 'Clear vehicles blocking a Pull-Pin’s ring first, then tap the gleaming pin to slide it out!',
   70: 'Clear every vehicle off a striped Lift Deck to raise Layer 2!',
   80: 'Fog clouds lift when a nearby vehicle leaves the lot!',
   90: 'Dispatch yellow Bulldozers to smash a boulder bay (uses no bay)!',
@@ -1020,6 +1020,7 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
     const unblocked = engine.getUnblockedVehicles(gameState);
     const unblockedSet = new Set(unblocked);
     const blocked = gameState.vehicles.filter((v) => !unblockedSet.has(v.id)).map((v) => v.id);
+    const pullablePins = engine.getPullablePinIds?.(gameState) ?? [];
 
     installDebugHarness({
       screen,
@@ -1031,6 +1032,7 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
       total: gameState.totalPassengers,
       unblocked,
       blocked,
+      pullablePins,
       audioUnlocked: () => soundEngine.isUnlocked(),
       getAudioStats: () => soundEngine.getStats(),
       createOfflineSoundEngine: (ctx: BaseAudioContext) => {

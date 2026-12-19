@@ -304,12 +304,14 @@ export class BusSceneController {
   private readonly lotGarageCounts = new Map<string, number>();
   private readonly pullPinMeshes = new Map<
     string,
-    { group: THREE.Group; basePos: THREE.Vector3; sig: string }
+    { group: THREE.Group; ringMesh: THREE.Mesh; basePos: THREE.Vector3; sig: string; pullable: boolean }
   >();
   private wideCanopySig = '';
   private liftPlatformsSig = '';
   private clampsSig = '';
   private pinGoldMat: THREE.MeshLambertMaterial | null = null;
+  private pinLockedMat: THREE.MeshLambertMaterial | null = null;
+  private pinPulseTime = 0;
   private liftPadMat: THREE.MeshLambertMaterial | null = null;
   private liftBorderMat: THREE.MeshLambertMaterial | null = null;
   private canopyBeamMat: THREE.MeshLambertMaterial | null = null;
@@ -342,6 +344,7 @@ export class BusSceneController {
 
   private engine: PuzzleEngine | null = null;
   private unblockedIds = new Set<string>();
+  private pullablePinIds = new Set<string>();
   private currentState: GameState | null = null;
   private speedMultiplier: 1 | 2 = 1;
   private graphicsQuality: GraphicsQuality = 'normal';
@@ -1322,6 +1325,7 @@ export class BusSceneController {
     this.chainMat?.dispose();
     this.chainLinkGeo?.dispose();
     this.pinGoldMat?.dispose();
+    this.pinLockedMat?.dispose();
     this.liftPadMat?.dispose();
     this.liftBorderMat?.dispose();
     this.canopyBeamMat?.dispose();
@@ -2940,13 +2944,33 @@ export class BusSceneController {
         mat.opacity = 0.72 + 0.28 * (0.5 + 0.5 * Math.sin(this.hintPulseTime * 6.5));
       }
       if (this.hintPointerSprite && this.currentState && this.hintVehicleId) {
-        const v = this.currentState.vehicles.find((item) => item.id === this.hintVehicleId);
-        if (v) {
+        if (this.hintVehicleId.startsWith('pin:')) {
           const cellSize = this.computeCellSize(this.currentState.grid);
-          const lotScale = getLotScaleSpec(v.kind, cellSize);
-          const baseH = VEHICLE_NATIVE_SPECS[v.kind].nativeH * lotScale.scaleY + 0.68;
+          const baseH = Math.max(0.95, cellSize * 1.15);
           this.hintPointerSprite.position.y = baseH + Math.sin(this.hintPulseTime * 7.0) * 0.16;
           this.hintPointerSprite.scale.set(0.92 * pulse, 0.92 * pulse, 1);
+        } else {
+          const v = this.currentState.vehicles.find((item) => item.id === this.hintVehicleId);
+          if (v) {
+            const cellSize = this.computeCellSize(this.currentState.grid);
+            const lotScale = getLotScaleSpec(v.kind, cellSize);
+            const baseH = VEHICLE_NATIVE_SPECS[v.kind].nativeH * lotScale.scaleY + 0.68;
+            this.hintPointerSprite.position.y = baseH + Math.sin(this.hintPulseTime * 7.0) * 0.16;
+            this.hintPointerSprite.scale.set(0.92 * pulse, 0.92 * pulse, 1);
+          }
+        }
+      }
+    }
+
+    // Subtle pull-ring pulse on unlocked (ready-to-pull) golden pins so players notice when a pin opens!
+    if (this.pullPinMeshes.size > 0) {
+      this.pinPulseTime += rawDt;
+      const ringPulse = 1 + 0.09 * Math.sin(this.pinPulseTime * 5.2);
+      for (const entry of this.pullPinMeshes.values()) {
+        if (entry.pullable) {
+          entry.ringMesh.scale.setScalar(ringPulse);
+        } else {
+          entry.ringMesh.scale.setScalar(1);
         }
       }
     }
@@ -3027,15 +3051,20 @@ export class BusSceneController {
       }
     }
 
-    // Check interactive pull pins before vehicles (generous OBB around rod & pull-ring)
+    // Check interactive pull pins vs vehicles:
+    // - Pullable pin tapped -> pull immediately!
+    // - Blocked pin tapped while an unblocked vehicle is under the finger (e.g. car blocking the ring) ->
+    //   prefer the unblocked vehicle so players never accidentally mis-tap a locked pin!
     const pinId = this.pickPullPinAnalytical();
-    if (pinId) {
-      this.callbacks.onPullPin?.(pinId);
-      return;
-    }
-
-    // Fast analytical 2D OBB picking against horizontal plane (avoids traversing ~1M GLB triangles!)
     const primaryVid = this.pickLotVehicleAnalytical();
+    if (pinId) {
+      const pinIsPullable = this.pullablePinIds.has(pinId);
+      const hitUnblockedCar = Boolean(primaryVid && this.unblockedIds.has(primaryVid));
+      if (pinIsPullable || !hitUnblockedCar) {
+        this.callbacks.onPullPin?.(pinId);
+        return;
+      }
+    }
 
     let selectedVid = primaryVid;
     const primaryIsUnblocked = Boolean(primaryVid && this.unblockedIds.has(primaryVid));
@@ -3104,6 +3133,11 @@ export class BusSceneController {
       this.unblockedIds = new Set(this.engine.getUnblockedVehicles(state));
     } catch {
       this.unblockedIds.clear();
+    }
+    try {
+      this.pullablePinIds = new Set(this.engine.getPullablePinIds?.(state) ?? []);
+    } catch {
+      this.pullablePinIds.clear();
     }
   }
 
@@ -3729,14 +3763,29 @@ export class BusSceneController {
     const pins = state.pullPins ?? [];
     const activeIds = new Set<string>();
     if (pins.length > 0 && !this.pinGoldMat) {
-      this.pinGoldMat = new THREE.MeshLambertMaterial({ color: 0xd4a442 });
+      this.pinGoldMat = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
+    }
+    if (pins.length > 0 && !this.pinLockedMat) {
+      this.pinLockedMat = new THREE.MeshLambertMaterial({ color: 0x947a4c });
     }
 
     for (const pin of pins) {
       activeIds.add(pin.id);
+      const pullable = this.pullablePinIds.has(pin.id);
+      const pinMat = pullable ? this.pinGoldMat! : this.pinLockedMat!;
       const sig = `${pin.pose.xMilli},${pin.pose.yMilli},${pin.pose.angleDeg},${pin.lengthMilli}|${cellSize.toFixed(4)}`;
       const existing = this.pullPinMeshes.get(pin.id);
-      if (existing && existing.sig === sig) continue;
+      if (existing && existing.sig === sig) {
+        if (existing.pullable !== pullable) {
+          existing.pullable = pullable;
+          existing.group.traverse((obj) => {
+            if (obj instanceof THREE.Mesh) {
+              obj.material = pinMat;
+            }
+          });
+        }
+        continue;
+      }
       if (existing) {
         this.pullPinsGroup.remove(existing.group);
         this.pullPinMeshes.delete(pin.id);
@@ -3750,19 +3799,19 @@ export class BusSceneController {
 
       const rod = new THREE.Mesh(
         new THREE.CylinderGeometry(rodRadius, rodRadius, lenWorld, 12),
-        this.pinGoldMat!,
+        pinMat,
       );
       rod.rotation.x = Math.PI / 2;
       group.add(rod);
 
-      const cap = new THREE.Mesh(new THREE.SphereGeometry(rodRadius * 1.15, 10, 8), this.pinGoldMat!);
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(rodRadius * 1.15, 10, 8), pinMat);
       cap.position.set(0, 0, lenWorld / 2);
       group.add(cap);
 
       const ringRadius = cellSize * 0.25;
       const ring = new THREE.Mesh(
         new THREE.TorusGeometry(ringRadius, cellSize * 0.065, 10, 20),
-        this.pinGoldMat!,
+        pinMat,
       );
       ring.rotation.x = Math.PI / 2;
       ring.position.set(0, 0, -lenWorld / 2 - ringRadius * 0.72);
@@ -3774,7 +3823,7 @@ export class BusSceneController {
       group.rotation.y = angleDegToYaw(pin.pose.angleDeg);
 
       this.pullPinsGroup.add(group);
-      this.pullPinMeshes.set(pin.id, { group, basePos: basePos.clone(), sig });
+      this.pullPinMeshes.set(pin.id, { group, ringMesh: ring, basePos: basePos.clone(), sig, pullable });
     }
 
     for (const [id, entry] of this.pullPinMeshes.entries()) {
@@ -3800,10 +3849,10 @@ export class BusSceneController {
       const yaw = angleDegToYaw(pin.pose.angleDeg);
       const { localX, localZ } = worldOffsetToLocalXZ(hit.x - center.x, hit.z - center.z, yaw);
 
-      const halfW = 0.46 * cellSize;
+      const halfW = 0.30 * cellSize;
       const halfL = (pin.lengthMilli / 1000) * 0.5 * cellSize;
-      const minZ = -halfL - 0.72 * cellSize;
-      const maxZ = halfL + 0.34 * cellSize;
+      const minZ = -halfL - 0.50 * cellSize;
+      const maxZ = halfL + 0.16 * cellSize;
       if (Math.abs(localX) <= halfW && localZ >= minZ && localZ <= maxZ) {
         const midZ = (minZ + maxZ) * 0.5;
         const spanZ = (maxZ - minZ) * 0.5;

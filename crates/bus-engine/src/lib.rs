@@ -2798,4 +2798,133 @@ mod tests {
         assert_eq!(sp.direction, Direction::N);
         assert_eq!(get_unblocked_vehicle_ids(&s1.state), vec!["sp1"]);
     }
+
+    #[test]
+    fn bays_full_triggers_even_when_pullable_pin_exists() {
+        let mut level = make_test_level("test-bays-full-with-pin", 1, 6, 6);
+        level.loop_capacity = 8;
+        // Loop starts with 8 Green riders; we park the Blue car into the only bay -> BaysFull!
+        level.vehicles = vec![
+            make_test_vehicle("b1", VehicleKind::Car, ColorId::Blue, 0, 0, Direction::N),
+            make_test_vehicle("g1", VehicleKind::Car, ColorId::Green, 2, 2, Direction::N),
+        ];
+        // Pullable pin sitting on the lot (unobstructed pull ray)
+        level.pull_pins = vec![PullPinDefinition {
+            id: "p1".into(),
+            pose: FreeformPose {
+                x_milli: 2500,
+                y_milli: 1500,
+                angle_deg: 0,
+            },
+            length_milli: 3000,
+        }];
+        level.passenger_runs = vec![
+            PassengerRun { color: ColorId::Green, count: 8 },
+            PassengerRun { color: ColorId::Blue, count: 8 },
+        ];
+
+        let s0 = init_level(&level);
+        assert_eq!(get_pullable_pin_ids(&s0), vec!["p1"]);
+
+        // Park b1 (Blue) into the sole bay -> 0 empty bays, no bay matches Green loop ->
+        // MUST immediately trigger LossReason::BaysFull even though pin p1 is pullable!
+        let s1 = apply_action(&s0, &GameAction::DispatchVehicle { vehicle_id: "b1".into() });
+        assert!(s1.changed);
+        assert_eq!(s1.state.status, GameStatus::Lost);
+        assert_eq!(s1.state.loss_reason, Some(LossReason::BaysFull));
+        assert!(s1.events.iter().any(|e| matches!(
+            e,
+            SimulationEvent::LevelLost { reason: LossReason::BaysFull }
+        )));
+    }
+
+    #[test]
+    fn pull_pin_locked_by_blocker_unlocks_trapped_car_without_ticking_ambulance() {
+        let mut level = make_test_level("test-pin-two-step-lock", 4, 8, 7);
+        // Blocker car sits at (5, 1) facing N, right in front of pin p1's East pull ray!
+        let blocker = make_test_vehicle("blk", VehicleKind::Car, ColorId::Red, 5, 1, Direction::N);
+        // Trapped car & urgent ambulance sit South of horizontal pin p1 at y=1.5, facing North!
+        let behind = make_test_vehicle("beh", VehicleKind::Car, ColorId::Blue, 1, 3, Direction::N);
+        let mut amb = make_test_vehicle("amb", VehicleKind::Ambulance, ColorId::Medic, 3, 3, Direction::N);
+        amb.ambulance_countdown = Some(2);
+
+        level.vehicles = vec![blocker, behind, amb];
+        // Horizontal pin spanning x in [1.0, 4.0], y = 1.5, pull-ring pointing East (0 deg) into 'blk'
+        level.pull_pins = vec![PullPinDefinition {
+            id: "p1".into(),
+            pose: FreeformPose {
+                x_milli: 2500,
+                y_milli: 1500,
+                angle_deg: 0,
+            },
+            length_milli: 3000,
+        }];
+        level.passenger_runs = vec![
+            PassengerRun { color: ColorId::Red, count: 8 },
+            PassengerRun { color: ColorId::Medic, count: 8 },
+            PassengerRun { color: ColorId::Blue, count: 8 },
+        ];
+
+        let rep = validate_level(&level);
+        assert!(rep.valid, "{:?}", rep.errors);
+
+        let s0 = init_level(&level);
+        // Turn 0: p1 is BLOCKED by 'blk', and 'beh' + 'amb' are BLOCKED by p1!
+        assert!(get_pullable_pin_ids(&s0).is_empty());
+        assert_eq!(get_unblocked_vehicle_ids(&s0), vec!["blk"]);
+        let try_pin = apply_action(&s0, &GameAction::PullPin { pin_id: "p1".into() });
+        assert!(!try_pin.changed);
+        assert!(matches!(try_pin.events.as_slice(), [SimulationEvent::PinBlocked { pin_id }] if pin_id == "p1"));
+
+        // Turn 1: Clear 'blk' -> amb ticks 2 -> 1, and p1 becomes PULLABLE!
+        let s1 = apply_action(&s0, &GameAction::DispatchVehicle { vehicle_id: "blk".into() });
+        assert!(s1.changed);
+        assert_eq!(s1.state.vehicles.iter().find(|v| v.id == "amb").unwrap().ambulance_countdown, Some(1));
+        assert_eq!(get_pullable_pin_ids(&s1.state), vec!["p1"]);
+
+        // Turn 2: Pull p1 -> does NOT tick ambulance (stays at 1!), unblocks 'amb' and 'beh'!
+        let s2 = apply_action(&s1.state, &GameAction::PullPin { pin_id: "p1".into() });
+        assert!(s2.changed);
+        assert_eq!(s2.state.status, GameStatus::Playing);
+        assert_eq!(s2.state.vehicles.iter().find(|v| v.id == "amb").unwrap().ambulance_countdown, Some(1));
+        let unb2 = get_unblocked_vehicle_ids(&s2.state);
+        assert!(unb2.contains(&"amb".to_string()));
+        assert!(unb2.contains(&"beh".to_string()));
+
+        // Solver finds the exact rescue sequence without falsely pruning amb(cd=1) as doomed!
+        let sol = solve_level(&level, 2_000);
+        assert!(sol.solvable, "Solver must rescue ambulance behind a pullable pin");
+        assert_eq!(sol.moves[0], "blk");
+        assert_eq!(sol.moves[1], "pin:p1");
+        assert_eq!(sol.moves[2], "amb");
+    }
+
+    #[test]
+    fn pull_pin_validator_catches_overlap_duplicate_and_wall_block() {
+        let mut level = make_test_level("test-pin-val", 4, 6, 6);
+        level.vehicles = vec![make_test_vehicle("c1", VehicleKind::Car, ColorId::Red, 2, 2, Direction::N)];
+        level.walls = vec![GridPoint { x: 5, y: 1 }];
+        level.pull_pins = vec![
+            // Overlaps c1 at (2, 2) AND blocked by wall at (5, 1)
+            PullPinDefinition {
+                id: "p1".into(),
+                pose: FreeformPose { x_milli: 2500, y_milli: 2500, angle_deg: 0 },
+                length_milli: 2000,
+            },
+            // Duplicate ID + tiny length
+            PullPinDefinition {
+                id: "p1".into(),
+                pose: FreeformPose { x_milli: 2500, y_milli: 1500, angle_deg: 0 },
+                length_milli: 200,
+            },
+        ];
+        level.passenger_runs = vec![PassengerRun { color: ColorId::Red, count: 8 }];
+
+        let rep = validate_level(&level);
+        assert!(!rep.valid);
+        assert!(rep.errors.iter().any(|e| e.contains("Duplicate pullPin id")));
+        assert!(rep.errors.iter().any(|e| e.contains("lengthMilli")));
+        assert!(rep.errors.iter().any(|e| e.contains("overlaps lot vehicle")));
+        assert!(rep.errors.iter().any(|e| e.contains("permanently blocked by wall")));
+    }
 }

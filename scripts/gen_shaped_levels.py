@@ -1885,6 +1885,219 @@ def build_procedural_contour_slots(style, w, h, cfg, rng, want_limos=0, want_coa
     )
 
 
+def place_locked_pull_pins(
+    vehicles: list[dict],
+    garages: list[dict],
+    w: int,
+    h: int,
+    want_pull_pins: int,
+    walls: list[dict] | None = None,
+    opening_vidxs: set[int] | None = None,
+) -> list[dict]:
+    """Place up to `want_pull_pins` genuine two-step spatial-lock pull-pins.
+
+    Every placed pin MUST:
+    - Not overlap any vehicle, garage, garage doorway spawn, wall, or other pin (OBB margin matching Rust).
+    - Not be permanently blocked along its pull-ring ray by a static wall or garage.
+    - Start LOCKED on Turn 1 behind 1..4 blocking vehicles along its pull-ring ray (never a pointless Turn-1 chore tap!).
+    - Have ALL of its pull-ray blockers peelable while the pin remains solid (mathematically zero pin-vs-vehicle deadlock!).
+    - Truly gate >= 2 vehicles (direct + downstream) that CANNOT exit until the pin is pulled!
+    """
+    if want_pull_pins <= 0 or not vehicles:
+        return []
+
+    veh_obbs = []
+    for v in vehicles:
+        if "pose" in v and v["pose"] is not None:
+            cx = v["pose"]["xMilli"] / 1000.0
+            cy = v["pose"]["yMilli"] / 1000.0
+            ang = v["pose"]["angleDeg"]
+        else:
+            cx, cy, ang = v["cx"], v["cy"], v["angle"]
+        veh_obbs.append(make_obb(cx, cy, ang, v["kind"]))
+
+    garage_obbs = []
+    gar_spawn_obbs = []
+    for g in garages:
+        if g.get("pose") is not None:
+            gx = g["pose"]["xMilli"] / 1000.0
+            gy = g["pose"]["yMilli"] / 1000.0
+            gang = g["pose"]["angleDeg"]
+        else:
+            gx, gy = g["x"] + 0.5, g["y"] + 0.5
+            gang = {"E": 0, "S": 90, "W": 180, "N": 270}[g["exitDirection"]]
+        garage_obbs.append(make_garage_obb(gx, gy, gang))
+        sx, sy = freeform_garage_spawn_center(gx, gy, gang, "car")
+        gar_spawn_obbs.append(make_obb(sx, sy, gang, "car"))
+
+    wall_obbs = []
+    for wl in (walls or []):
+        wall_obbs.append((wl["x"] + 0.5, wl["y"] + 0.5, 1.0, 0.0, 0.0, 1.0, 0.44, 0.44))
+
+    n = len(veh_obbs)
+    veh_blockers: list[set[int]] = [set() for _ in range(n)]
+    static_blocked: set[int] = set()
+    for i in range(n):
+        vi = veh_obbs[i]
+        if any(swept_hit(vi, wo) is not None for wo in wall_obbs):
+            static_blocked.add(i)
+            continue
+        if any(swept_hit(vi, go) is not None for go in garage_obbs):
+            static_blocked.add(i)
+        for j in range(n):
+            if i != j and swept_hit(vi, veh_obbs[j]) is not None:
+                veh_blockers[i].add(j)
+
+    def peel_with_blocked_set(extra_blocked: set[int]) -> set[int]:
+        peeled: set[int] = set()
+        while True:
+            progressed = False
+            for i in range(n):
+                if i in peeled or i in extra_blocked or i in static_blocked:
+                    continue
+                if veh_blockers[i].issubset(peeled):
+                    peeled.add(i)
+                    progressed = True
+            if not progressed:
+                break
+        return peeled
+
+    pin_cands = []
+    seen_slots: set[tuple[int, int, int, int]] = set()
+    for length in (2.4, 2.0, 1.6):
+        hl = length * 0.5
+        y_cur = 1.0
+        while y_cur <= h - 1.0:
+            x_cur = hl + 0.35
+            while x_cur <= w - hl - 0.35:
+                for ang_pin in (0, 180):
+                    key = (int(round(x_cur * 20)), int(round(y_cur * 20)), ang_pin, int(round(length * 10)))
+                    if key in seen_slots:
+                        continue
+                    seen_slots.add(key)
+                    p_obb = make_pin_obb(x_cur, y_cur, ang_pin, length=length, hw=0.24)
+                    if not obb_in_bounds(p_obb, w, h, pad=0.08):
+                        continue
+                    if any(obb_overlap(p_obb, vo, margin=-0.06) for vo in veh_obbs):
+                        continue
+                    if any(obb_overlap(p_obb, go, margin=-0.08) for go in garage_obbs):
+                        continue
+                    if any(obb_overlap(p_obb, so, margin=-0.06) for so in gar_spawn_obbs):
+                        continue
+                    if any(obb_overlap(p_obb, wo, margin=-0.06) for wo in wall_obbs):
+                        continue
+                    if any(swept_hit(p_obb, go) is not None for go in garage_obbs):
+                        continue
+                    if any(swept_hit(p_obb, wo) is not None for wo in wall_obbs):
+                        continue
+
+                    p_blk = [i for i, vo in enumerate(veh_obbs) if swept_hit(p_obb, vo) is not None]
+                    if not (1 <= len(p_blk) <= 4):
+                        continue
+                    v_blk = {i for i, vo in enumerate(veh_obbs) if swept_hit(vo, p_obb) is not None}
+                    if not v_blk or (v_blk & set(p_blk)):
+                        continue
+                    if opening_vidxs and (v_blk & opening_vidxs):
+                        continue
+
+                    peeled = peel_with_blocked_set(v_blk)
+                    if not set(p_blk).issubset(peeled):
+                        continue
+                    gated_total = n - len(peeled)
+                    if gated_total < 2:
+                        continue
+                    blk_bonus = 6 if len(p_blk) in (1, 2) else 2
+                    pin_cands.append((gated_total + blk_bonus, len(v_blk), -len(p_blk), length, x_cur, y_cur, ang_pin, p_obb, set(p_blk), v_blk))
+                x_cur += 0.50
+            y_cur += 0.50
+
+        x_cur = 1.0
+        while x_cur <= w - 1.0:
+            y_cur = hl + 0.35
+            while y_cur <= h - hl - 0.35:
+                for ang_pin in (90, 270):
+                    key = (int(round(x_cur * 20)), int(round(y_cur * 20)), ang_pin, int(round(length * 10)))
+                    if key in seen_slots:
+                        continue
+                    seen_slots.add(key)
+                    p_obb = make_pin_obb(x_cur, y_cur, ang_pin, length=length, hw=0.24)
+                    if not obb_in_bounds(p_obb, w, h, pad=0.08):
+                        continue
+                    if any(obb_overlap(p_obb, vo, margin=-0.06) for vo in veh_obbs):
+                        continue
+                    if any(obb_overlap(p_obb, go, margin=-0.08) for go in garage_obbs):
+                        continue
+                    if any(obb_overlap(p_obb, so, margin=-0.06) for so in gar_spawn_obbs):
+                        continue
+                    if any(obb_overlap(p_obb, wo, margin=-0.06) for wo in wall_obbs):
+                        continue
+                    if any(swept_hit(p_obb, go) is not None for go in garage_obbs):
+                        continue
+                    if any(swept_hit(p_obb, wo) is not None for wo in wall_obbs):
+                        continue
+
+                    p_blk = [i for i, vo in enumerate(veh_obbs) if swept_hit(p_obb, vo) is not None]
+                    if not (1 <= len(p_blk) <= 4):
+                        continue
+                    v_blk = {i for i, vo in enumerate(veh_obbs) if swept_hit(vo, p_obb) is not None}
+                    if not v_blk or (v_blk & set(p_blk)):
+                        continue
+                    if opening_vidxs and (v_blk & opening_vidxs):
+                        continue
+
+                    peeled = peel_with_blocked_set(v_blk)
+                    if not set(p_blk).issubset(peeled):
+                        continue
+                    gated_total = n - len(peeled)
+                    if gated_total < 2:
+                        continue
+                    blk_bonus = 6 if len(p_blk) in (1, 2) else 2
+                    pin_cands.append((gated_total + blk_bonus, len(v_blk), -len(p_blk), length, x_cur, y_cur, ang_pin, p_obb, set(p_blk), v_blk))
+                y_cur += 0.50
+            x_cur += 0.50
+
+        if len(pin_cands) >= want_pull_pins * 4:
+            break
+
+    pin_cands.sort(key=lambda t: (-t[0], -t[1], -t[2], -t[3]))
+    pull_pins: list[dict] = []
+    placed_pin_obbs = []
+    placed_pin_pts = []
+    placed_p_blks: list[set[int]] = []
+    placed_v_blks: set[int] = set()
+
+    for _score, _vb, _nb, length, px, py, pang, p_obb, p_blk_set, v_blk_set in pin_cands:
+        if len(pull_pins) >= want_pull_pins:
+            break
+        if any(math.hypot(px - ox, py - oy) < 3.5 for ox, oy in placed_pin_pts):
+            continue
+        if any(obb_overlap(p_obb, op, margin=-0.10) for op in placed_pin_obbs):
+            continue
+        if any(swept_hit(p_obb, op) is not None or swept_hit(op, p_obb) is not None for op in placed_pin_obbs):
+            continue
+        if placed_pin_obbs:
+            combined_v_blk = placed_v_blks | v_blk_set
+            peeled_all = peel_with_blocked_set(combined_v_blk)
+            all_p_blks = placed_p_blks + [p_blk_set]
+            if not any(pb.issubset(peeled_all) for pb in all_p_blks):
+                continue
+
+        placed_pin_obbs.append(p_obb)
+        placed_pin_pts.append((px, py))
+        placed_p_blks.append(p_blk_set)
+        placed_v_blks |= v_blk_set
+        pull_pins.append({
+            "id": f"pin_{len(pull_pins) + 1}",
+            "pose": {
+                "xMilli": int(round(px * 1000)),
+                "yMilli": int(round(py * 1000)),
+                "angleDeg": int(pang) % 360,
+            },
+            "lengthMilli": int(round(length * 1000)),
+        })
+    return pull_pins
+
+
 def generate_shaped_level(cfg):
     rng = random.Random(cfg["seed"])
     w, h = cfg["w"], cfg["h"]
@@ -2629,100 +2842,19 @@ def generate_shaped_level(cfg):
     except Exception:
         pass
 
-    # 5c. Place Pull-Pins (`0..2`) in clear outer/mid gaps with unobstructed exit rays!
+    # 5c. Place Pull-Pins (`0..2`) as genuine two-step spatial locks (blocked on Turn 1 behind 1..4 vehicles,
+    # gating >= 2 trapped vehicles that cannot exit until the blockers clear and the pin is pulled)!
     pull_pins = []
     try:
         if want_pull_pins > 0:
-            veh_obbs = [make_obb(v["cx"], v["cy"], v["angle"], v["kind"]) for v in vehicles]
-            gar_spawn_obbs = []
-            for g in garages:
-                gx = g["pose"]["xMilli"] / 1000.0
-                gy = g["pose"]["yMilli"] / 1000.0
-                gang = g["pose"]["angleDeg"]
-                sx, sy = freeform_garage_spawn_center(gx, gy, gang, "car")
-                gar_spawn_obbs.append(make_obb(sx, sy, gang, "car"))
-            pin_cands = []
-            for length in (2.8, 2.2):
-                hl = length * 0.5
-                # Horizontal pins near left/right edge
-                y_cur = 1.0
-                while y_cur <= h - 1.0:
-                    for cx_pin, ang_pin in (
-                        (hl + 0.15, 180),
-                        (hl + 0.95, 180),
-                        (w - hl - 0.15, 0),
-                        (w - hl - 0.95, 0),
-                    ):
-                        p_obb = make_pin_obb(cx_pin, y_cur, ang_pin, length=length, hw=0.22)
-                        if not obb_in_bounds(p_obb, w, h, pad=0.0):
-                            continue
-                        if any(obb_overlap(p_obb, vo, margin=-0.06) for vo in veh_obbs):
-                            continue
-                        if any(obb_overlap(p_obb, go, margin=-0.08) for go in garage_obbs):
-                            continue
-                        if any(obb_overlap(p_obb, so, margin=-0.06) for so in gar_spawn_obbs):
-                            continue
-                        if any(swept_hit(p_obb, vo) is not None for vo in veh_obbs):
-                            continue
-                        if any(swept_hit(p_obb, go) is not None for go in garage_obbs):
-                            continue
-                        blocks_v = sum(1 for vo in veh_obbs if swept_hit(vo, p_obb) is not None)
-                        if blocks_v == 0:
-                            continue
-                        pin_cands.append((blocks_v, length, cx_pin, y_cur, ang_pin, p_obb))
-                    y_cur += 0.35
-                # Vertical pins near top/bottom edge
-                x_cur = 1.0
-                while x_cur <= w - 1.0:
-                    for cy_pin, ang_pin in (
-                        (hl + 0.15, 270),
-                        (hl + 0.95, 270),
-                        (h - hl - 0.15, 90),
-                        (h - hl - 0.95, 90),
-                    ):
-                        p_obb = make_pin_obb(x_cur, cy_pin, ang_pin, length=length, hw=0.22)
-                        if not obb_in_bounds(p_obb, w, h, pad=0.0):
-                            continue
-                        if any(obb_overlap(p_obb, vo, margin=-0.06) for vo in veh_obbs):
-                            continue
-                        if any(obb_overlap(p_obb, go, margin=-0.08) for go in garage_obbs):
-                            continue
-                        if any(obb_overlap(p_obb, so, margin=-0.06) for so in gar_spawn_obbs):
-                            continue
-                        if any(swept_hit(p_obb, vo) is not None for vo in veh_obbs):
-                            continue
-                        if any(swept_hit(p_obb, go) is not None for go in garage_obbs):
-                            continue
-                        blocks_v = sum(1 for vo in veh_obbs if swept_hit(vo, p_obb) is not None)
-                        if blocks_v == 0:
-                            continue
-                        pin_cands.append((blocks_v, length, x_cur, cy_pin, ang_pin, p_obb))
-                    x_cur += 0.35
-                if len(pin_cands) >= want_pull_pins * 2:
-                    break
-            pin_cands.sort(key=lambda t: (-t[0], -t[1]))
-            placed_pin_obbs = []
-            placed_pin_pts = []
-            for blocks_v, length, px, py, pang, p_obb in pin_cands:
-                if len(pull_pins) >= want_pull_pins:
-                    break
-                if any(math.hypot(px - ox, py - oy) < 3.5 for ox, oy in placed_pin_pts):
-                    continue
-                if any(obb_overlap(p_obb, op, margin=-0.10) for op in placed_pin_obbs):
-                    continue
-                if any(swept_hit(p_obb, op) is not None or swept_hit(op, p_obb) is not None for op in placed_pin_obbs):
-                    continue
-                placed_pin_obbs.append(p_obb)
-                placed_pin_pts.append((px, py))
-                pull_pins.append({
-                    "id": f"pin_{len(pull_pins) + 1}",
-                    "pose": {
-                        "xMilli": int(round(px * 1000)),
-                        "yMilli": int(round(py * 1000)),
-                        "angleDeg": int(pang) % 360,
-                    },
-                    "lengthMilli": int(round(length * 1000)),
-                })
+            pull_pins = place_locked_pull_pins(
+                vehicles,
+                garages,
+                w,
+                h,
+                want_pull_pins,
+                opening_vidxs=opening_target_set,
+            )
     except Exception:
         pull_pins = []
 

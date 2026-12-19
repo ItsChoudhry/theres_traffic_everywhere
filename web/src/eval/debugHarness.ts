@@ -14,6 +14,7 @@ export interface TrafficEverywhereDebugApi {
   total: number;
   unblocked: string[];
   blocked: string[];
+  pullablePins: string[];
   audioUnlocked: () => boolean;
   getAudioStats: () => AudioStatsSnapshot;
   createOfflineSoundEngine: (ctx: BaseAudioContext) => SoundEngine;

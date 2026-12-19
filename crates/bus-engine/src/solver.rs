@@ -196,17 +196,21 @@ fn has_doomed_ambulance(state: &GameState) -> bool {
     }
     let occupied = crate::engine::build_occupied_map(state);
     let empty_set = HashSet::new();
+    let has_pullable_pin = !get_pullable_pin_ids(state).is_empty();
     for v in &state.vehicles {
         if let Some(cd) = v.ambulance_countdown {
             if cd == 0 {
                 return true;
             }
-            if cd == 1
-                && (v.frozen_departures > 0
-                    || is_vehicle_clamped(state, &v.id)
-                    || first_blocker_for_vehicle(state, v, &occupied, &empty_set).is_some())
-            {
-                return true;
+            if cd == 1 {
+                if v.frozen_departures > 0 || is_vehicle_clamped(state, &v.id) {
+                    return true;
+                }
+                if !has_pullable_pin
+                    && first_blocker_for_vehicle(state, v, &occupied, &empty_set).is_some()
+                {
+                    return true;
+                }
             }
         }
     }
