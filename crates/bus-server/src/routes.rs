@@ -5,9 +5,8 @@ use crate::auth::{
     hash_pin, hash_token, validate_name, validate_pin,
 };
 use crate::db::{
-    DailyLeaderboardResponse, UserRecord, create_session, create_user, delete_session,
-    find_user_by_id, find_user_by_name, get_daily_leaderboard, get_progress, is_valid_date_key,
-    lookup_session_user, put_progress, record_level_completion, update_user_pin,
+    UserRecord, create_session, create_user, delete_session, find_user_by_id, find_user_by_name,
+    get_progress, lookup_session_user, put_progress, record_level_completion, update_user_pin,
 };
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -369,29 +368,4 @@ pub async fn level_complete(
     .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "Database error"))?;
 
     Ok(Json(saved))
-}
-
-pub async fn daily_leaderboard(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Path(date_key): Path<String>,
-) -> ApiResult<Json<DailyLeaderboardResponse>> {
-    let user = require_user(&state, &headers).await?;
-    if !is_valid_date_key(&date_key) {
-        return Err(err(
-            StatusCode::BAD_REQUEST,
-            "Invalid dateKey (expected YYYY-MM-DD)",
-        ));
-    }
-
-    let db = state.db.clone();
-    let board = tokio::task::spawn_blocking(move || {
-        let conn = db.lock().map_err(|_| rusqlite::Error::InvalidQuery)?;
-        get_daily_leaderboard(&conn, &date_key, &user.id)
-    })
-    .await
-    .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "Worker join error"))?
-    .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "Database error"))?;
-
-    Ok(Json(board))
 }

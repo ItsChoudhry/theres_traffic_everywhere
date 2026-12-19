@@ -36,42 +36,6 @@ const campaignLevelCache = new Map<string, LevelDefinition>([
 ]);
 const inflightLoads = new Map<string, Promise<LevelDefinition>>();
 const endlessLevelCache = new Map<string, LevelDefinition>();
-const dailyLevelCache = new Map<string, LevelDefinition>();
-
-const SHORT_MONTHS = [
-  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-] as const;
-
-export function getTodayUtcDateKey(now = new Date()): string {
-  const y = now.getUTCFullYear();
-  const m = String(now.getUTCMonth() + 1).padStart(2, '0');
-  const d = String(now.getUTCDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-export function dateKeyToYmd(dateKey: string): number {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey.trim());
-  if (!match) return 20261216;
-  return Number(match[1]) * 10000 + Number(match[2]) * 100 + Number(match[3]);
-}
-
-export function parseDailyDateKey(levelId: string): string | null {
-  const match = /^daily-(\d{4}-\d{2}-\d{2})$/.exec(levelId.trim());
-  return match ? match[1] : null;
-}
-
-export function formatDailyShortLabel(dateKey: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey.trim());
-  if (!match) return dateKey;
-  const monthIdx = Math.max(0, Math.min(11, Number(match[2]) - 1));
-  const day = Number(match[3]);
-  return `${SHORT_MONTHS[monthIdx]} ${day}`;
-}
-
-export function registerDailyLevel(lvl: LevelDefinition): void {
-  dailyLevelCache.set(lvl.id, lvl);
-}
 
 export function parseEndlessOrder(levelId: string): number | null {
   const match = /^level-(\d+)$/.exec(levelId.trim());
@@ -88,7 +52,6 @@ export function getLevelById(id: string): LevelDefinition {
   return (
     campaignLevelCache.get(id) ??
     endlessLevelCache.get(id) ??
-    dailyLevelCache.get(id) ??
     FIRST_CAMPAIGN_LEVEL
   );
 }
@@ -112,8 +75,7 @@ export function prefetchLevelById(id: string | null): void {
 }
 
 export async function loadLevelById(id: string): Promise<LevelDefinition> {
-  const cached =
-    campaignLevelCache.get(id) ?? endlessLevelCache.get(id) ?? dailyLevelCache.get(id);
+  const cached = campaignLevelCache.get(id) ?? endlessLevelCache.get(id);
   if (cached) {
     prefetchLevelById(getNextLevelId(id));
     return cached;
@@ -142,9 +104,6 @@ export async function loadLevelById(id: string): Promise<LevelDefinition> {
 }
 
 export function getNextLevelId(currentId: string): string | null {
-  if (parseDailyDateKey(currentId) !== null) {
-    return null;
-  }
   const idx = CAMPAIGN_LEVELS.findIndex((lvl) => lvl.id === currentId);
   if (idx !== -1) {
     if (idx + 1 < CAMPAIGN_LEVELS.length) {

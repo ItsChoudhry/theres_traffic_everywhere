@@ -39,41 +39,12 @@ export interface ActiveSessionSnapshot {
   savedAt: string;
 }
 
-export interface DailyChallengeRecord {
-  dateKey: string;
-  status: 'in_progress' | 'won' | 'lost';
-  moves: number | null;
-  grade?: BayGrade;
-  elapsedSeconds?: number | null;
-  startedAt: string;
-  completedAt?: string;
-}
-
-export interface DailyLeaderboardEntry {
-  rank: number;
-  displayName: string;
-  grade: BayGrade | null;
-  elapsedSeconds: number | null;
-  moves: number | null;
-  completedAt: string;
-  isSelf: boolean;
-}
-
-export interface DailyLeaderboardResponse {
-  dateKey: string;
-  entries: DailyLeaderboardEntry[];
-  myRank: number | null;
-  totalFinishers: number;
-}
-
 export interface PlayerProgress {
   schemaVersion: 1;
   currentLevelId: string;
   levels: Record<string, LevelRecord>;
-  dailyChallenges: Record<string, DailyChallengeRecord>;
   settings: PlayerSettings;
   activeSession: ActiveSessionSnapshot | null;
-  activeDailySession?: ActiveSessionSnapshot | null;
   updatedAt: string;
 }
 
@@ -102,7 +73,6 @@ export interface ProgressRepository {
     levelId: string,
     stats: { moves: number; pureClear: boolean; grade?: BayGrade },
   ): Promise<PlayerProgress>;
-  recordDailyChallenge(record: DailyChallengeRecord): Promise<PlayerProgress>;
   saveActiveSession(session: ActiveSessionSnapshot | null): Promise<PlayerProgress>;
   updateSettings(patch: Partial<PlayerSettings>): Promise<PlayerProgress>;
   getSyncStatus(): SyncStatus;
@@ -120,7 +90,6 @@ export interface ProgressRepository {
   changePin?: (currentPin: string, newPin: string) => Promise<void>;
   syncNow?: () => Promise<PlayerProgress>;
   signOut?: () => Promise<void>;
-  fetchDailyLeaderboard?: (dateKey: string) => Promise<DailyLeaderboardResponse | null>;
 }
 
 export function createDefaultProgress(initialLevelId = 'level-01'): PlayerProgress {
@@ -128,14 +97,12 @@ export function createDefaultProgress(initialLevelId = 'level-01'): PlayerProgre
     schemaVersion: 1,
     currentLevelId: initialLevelId,
     levels: {},
-    dailyChallenges: {},
     settings: {
       speedMultiplier: 1,
       soundEnabled: true,
       graphicsQuality: 'normal',
     },
     activeSession: null,
-    activeDailySession: null,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -197,27 +164,6 @@ function isNewerIso(candidate?: string, baseline?: string): boolean {
   return candidate >= baseline;
 }
 
-function dailyStatusRank(status?: DailyChallengeRecord['status']): number {
-  if (status === 'won' || status === 'lost') return 2;
-  if (status === 'in_progress') return 1;
-  return 0;
-}
-
-function mergeDailyRecord(
-  a: DailyChallengeRecord,
-  b: DailyChallengeRecord,
-): DailyChallengeRecord {
-  const ra = dailyStatusRank(a.status);
-  const rb = dailyStatusRank(b.status);
-  // Strict 1-try invariant: finalized day ('won'/'lost') is never reopened.
-  if (ra > rb) return a;
-  if (rb > ra) return b;
-  if (ra === 2) {
-    return isNewerIso(a.completedAt, b.completedAt) && b.completedAt ? b : a;
-  }
-  return isNewerIso(b.startedAt, a.startedAt) ? b : a;
-}
-
 function pickFresherSession(
   a: ActiveSessionSnapshot | null | undefined,
   b: ActiveSessionSnapshot | null | undefined,
@@ -261,42 +207,21 @@ export function mergePlayerProgress(
     }
   }
 
-  const dailyChallenges: Record<string, DailyChallengeRecord> = {
-    ...existing.dailyChallenges,
-  };
-  for (const [key, inc] of Object.entries(incoming.dailyChallenges ?? {})) {
-    const prev = dailyChallenges[key];
-    dailyChallenges[key] = prev ? mergeDailyRecord(prev, inc) : inc;
-  }
-
   let activeSession = pickFresherSession(existing.activeSession, incoming.activeSession);
   if (activeSession && levels[activeSession.levelId]?.completed && primary.activeSession === null) {
     activeSession = null;
-  }
-
-  let activeDailySession = pickFresherSession(
-    existing.activeDailySession,
-    incoming.activeDailySession,
-  );
-  if (activeDailySession) {
-    const match = /^daily-(\d{4}-\d{2}-\d{2})$/.exec(activeDailySession.levelId);
-    if (match && dailyStatusRank(dailyChallenges[match[1]]?.status) === 2) {
-      activeDailySession = null;
-    }
   }
 
   return {
     schemaVersion: 1,
     currentLevelId: primary.currentLevelId,
     levels,
-    dailyChallenges,
     settings: {
       speedMultiplier: primary.settings?.speedMultiplier === 2 ? 2 : 1,
       soundEnabled: primary.settings?.soundEnabled ?? true,
       graphicsQuality: normalizeGraphicsQuality(primary.settings?.graphicsQuality),
     },
     activeSession,
-    activeDailySession,
     updatedAt: primary.updatedAt,
   };
 }

@@ -4,11 +4,6 @@ import { REGION_DEFINITIONS, type RegionThemeId } from '../scene/RegionRegistry'
 import { formatDuration } from './OutcomeModal';
 
 export interface VictoryCardInput {
-  isDaily: boolean;
-  dailyDateKey?: string | null;
-  dailyDateLabel?: string | null;
-  dailyRank?: number | null;
-  dailyTotalFinishers?: number | null;
   levelOrder: number;
   levelTitle: string;
   difficulty: Difficulty;
@@ -84,15 +79,6 @@ const REGION_CARD_THEMES: Record<RegionThemeId, CardTheme> = {
   },
 };
 
-const DAILY_CARD_THEME: CardTheme = {
-  bgTop: '#1e1b4b',
-  bgMid: '#3b2478',
-  bgBot: '#0f172a',
-  accent: '#fbbf24',
-  pillBg: 'rgba(251, 191, 36, 0.24)',
-  pillText: '#fef08a',
-};
-
 const GRADE_STYLE: Record<
   BayGrade,
   { ringTop: string; ringBot: string; glow: string; starCount: number }
@@ -104,26 +90,7 @@ const GRADE_STYLE: Record<
 };
 
 export function buildVictoryCardFilename(input: VictoryCardInput): string {
-  if (input.isDaily && input.dailyDateKey) {
-    return `traffic-everywhere-daily-${input.dailyDateKey}.png`;
-  }
   return `traffic-everywhere-level-${input.levelOrder}.png`;
-}
-
-export function formatOrdinalRank(rank: number): string {
-  if (rank === 1) return '#1 FIRST TO CLEAR';
-  const mod100 = rank % 100;
-  const suffix =
-    mod100 >= 11 && mod100 <= 13
-      ? 'TH'
-      : rank % 10 === 1
-        ? 'ST'
-        : rank % 10 === 2
-          ? 'ND'
-          : rank % 10 === 3
-            ? 'RD'
-            : 'TH';
-  return `#${rank} · ${rank}${suffix} FINISHER`;
 }
 
 function drawRoundedRect(
@@ -215,7 +182,7 @@ export function renderVictoryCardCanvas(input: VictoryCardInput): HTMLCanvasElem
     throw new Error('Could not acquire 2D canvas context for victory card');
   }
 
-  const theme = input.isDaily ? DAILY_CARD_THEME : (REGION_CARD_THEMES[input.regionId] ?? REGION_CARD_THEMES.america);
+  const theme = REGION_CARD_THEMES[input.regionId] ?? REGION_CARD_THEMES.america;
   const gradeStyle = GRADE_STYLE[input.grade];
   const regionName = REGION_DEFINITIONS[input.regionId]?.name ?? 'World Tour';
 
@@ -276,16 +243,14 @@ export function renderVictoryCardCanvas(input: VictoryCardInput): HTMLCanvasElem
       : input.difficulty === 'expert'
         ? 'SUPER HARD'
         : input.difficulty.toUpperCase();
-  const topPillText = input.isDaily
-    ? `DAILY CHALLENGE · ${(input.dailyDateLabel ?? input.dailyDateKey ?? '').toUpperCase()}`
-    : `LEVEL ${input.levelOrder} · ${diffLabel}`;
+  const topPillText = `LEVEL ${input.levelOrder} · ${diffLabel}`;
   drawPill(ctx, W / 2, 134, topPillText, theme.pillBg, theme.pillText, `800 28px ${fontStack}`, 38, 60);
 
   // 5. Title + subtitle
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#ffffff';
-  const titleText = input.isDaily ? 'Daily Challenge Cleared!' : input.levelTitle;
+  const titleText = input.levelTitle;
   let titleSize = 62;
   ctx.font = `900 ${titleSize}px ${fontStack}`;
   while (titleSize > 38 && ctx.measureText(titleText).width > cardW - 96) {
@@ -294,37 +259,13 @@ export function renderVictoryCardCanvas(input: VictoryCardInput): HTMLCanvasElem
   }
   ctx.fillText(titleText, W / 2, 254);
 
-  const subParts: string[] = [];
-  if (input.isDaily) {
-    subParts.push('1-TRY GLOBAL PUZZLE');
-  } else {
-    subParts.push(regionName.toUpperCase());
-  }
+  const subParts: string[] = [regionName.toUpperCase()];
   if (input.playerName && input.playerName.trim().length > 0) {
     subParts.push(input.playerName.trim().toUpperCase());
   }
   ctx.font = `700 26px ${fontStack}`;
   ctx.fillStyle = 'rgba(226, 232, 240, 0.78)';
   ctx.fillText(subParts.join('  ·  '), W / 2, 322);
-
-  // Optional Daily Rank ribbon (e.g. "#1 FIRST TO CLEAR")
-  if (input.isDaily && input.dailyRank && input.dailyRank > 0) {
-    const rankText =
-      input.dailyTotalFinishers && input.dailyTotalFinishers > 1
-        ? `${formatOrdinalRank(input.dailyRank)} OF ${input.dailyTotalFinishers}`
-        : formatOrdinalRank(input.dailyRank);
-    drawPill(
-      ctx,
-      W / 2,
-      364,
-      rankText,
-      input.dailyRank === 1 ? 'rgba(250, 204, 21, 0.28)' : 'rgba(255, 255, 255, 0.14)',
-      input.dailyRank === 1 ? '#fde047' : '#f8fafc',
-      `800 25px ${fontStack}`,
-      32,
-      50,
-    );
-  }
 
   // 6. Centerpiece Grade Medallion
   const sealY = 588;

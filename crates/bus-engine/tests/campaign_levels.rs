@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use bus_engine::{
-    apply_action, generate_daily_level, generate_endless_level, get_pullable_pin_ids,
+    apply_action, generate_endless_level, get_pullable_pin_ids,
     get_unblocked_vehicle_ids, init_level,
     obb::{normalize_pose, obb_overlap, Obb2D},
     solve_level, validate_level, BiomeTheme, ColorId, Difficulty, GameAction, GameStatus,
@@ -400,7 +400,7 @@ fn beginner_levels_1_to_20_are_labeled_easy() {
 }
 
 #[test]
-fn all_garage_levels_and_daily_have_clean_doorways_and_ordered_last_car_events() {
+fn all_garage_levels_and_endless_have_clean_doorways_and_ordered_last_car_events() {
     use std::collections::HashSet;
 
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -421,27 +421,18 @@ fn all_garage_levels_and_daily_have_clean_doorways_and_ordered_last_car_events()
     let campaign_garage_count = targets.len();
     assert!(campaign_garage_count > 0, "Expected campaign levels with garages");
 
-    // Also audit 50 daily challenge levels and 50 endless levels
-    let mut daily_garage_count = 0usize;
-    for day in 1..=50u32 {
-        let lvl = generate_daily_level(20261200 + day);
-        let report = validate_level(&lvl);
-        assert!(report.valid, "{} failed validation: {:?}", lvl.id, report.errors);
-        if !lvl.garages.is_empty() {
-            daily_garage_count += 1;
-            targets.push(lvl);
-        }
-    }
-    assert!(daily_garage_count > 0, "Expected at least one daily challenge with garages");
-
+    // Also audit 50 endless levels
+    let mut endless_garage_count = 0usize;
     for order in 301..=350u32 {
         let lvl = generate_endless_level(order);
         let report = validate_level(&lvl);
         assert!(report.valid, "{} failed validation: {:?}", lvl.id, report.errors);
         if !lvl.garages.is_empty() {
+            endless_garage_count += 1;
             targets.push(lvl);
         }
     }
+    assert!(endless_garage_count > 0, "Expected at least one endless level with garages");
 
     for level in &targets {
         let report = validate_level(level);
@@ -616,10 +607,9 @@ fn all_garage_levels_and_daily_have_clean_doorways_and_ordered_last_car_events()
     }
 
     println!(
-        "Verified {} garage levels ({} campaign, {} daily, {} endless)",
+        "Verified {} garage levels ({} campaign, {} endless)",
         targets.len(),
         campaign_garage_count,
-        daily_garage_count,
-        targets.len() - campaign_garage_count - daily_garage_count
+        endless_garage_count
     );
 }

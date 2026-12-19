@@ -32,7 +32,7 @@ curl -s https://your-domain.com/api/v1/health
 ## 2. How Players Save Progress
 1. Open the game and go to **Settings → Save Progress**.
 2. Type a **name** and a **PIN** (4+ digits/chars) and tap **Create Account** (existing local progress is saved right away).
-3. If they ever clear cookies or open the game on a tablet/new phone, they just tap **Settings → Save Progress**, enter their same name and PIN, and tap **Sign In** — all cleared levels, grades, and daily streaks come right back from SQLite.
+3. If they ever clear cookies or open the game on a tablet/new phone, they just tap **Settings → Save Progress**, enter their same name and PIN, and tap **Sign In** — all cleared levels and grades come right back from SQLite.
 4. Once signed in, players can update their own PIN anytime via **Settings → Save Progress → Change PIN**.
 
 ### Resetting a Forgotten PIN

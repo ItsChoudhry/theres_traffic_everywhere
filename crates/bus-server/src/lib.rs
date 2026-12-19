@@ -111,10 +111,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(routes::progress_get).put(routes::progress_put),
         )
         .route("/levels/{level_id}/complete", post(routes::level_complete))
-        .route(
-            "/daily/{date_key}/leaderboard",
-            get(routes::daily_leaderboard),
-        )
         .with_state(state.clone());
 
     let mut app = Router::new().nest("/api/v1", api);

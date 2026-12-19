@@ -14,7 +14,7 @@ interface ControlDockProps {
 
 /**
  * Glossy 3D circular mobile-game medallions with crisp labels underneath:
- * Undo, Reset (disabled on 1-try Daily Challenge), Shuffle (lot car colors only), and Hint.
+ * Undo, Reset, Shuffle (lot car colors only), and Hint.
  */
 export const ControlDock: React.FC<ControlDockProps> = ({
   canUndo,
@@ -61,8 +61,8 @@ export const ControlDock: React.FC<ControlDockProps> = ({
           className="candy-btn candy-btn--medallion-blue"
           disabled={!canRestart}
           onClick={onRestart}
-          title={canRestart ? 'Restart level' : 'Daily Challenge is 1 try only'}
-          aria-label={canRestart ? 'Restart level' : 'Restart unavailable on Daily Challenge'}
+          title="Restart level"
+          aria-label="Restart level"
         >
           <svg className="candy-svg" viewBox="0 0 40 40" aria-hidden="true">
             <path

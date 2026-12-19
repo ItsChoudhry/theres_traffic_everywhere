@@ -12,22 +12,16 @@ import { loadWasmEngine } from './engine/wasmEngine';
 import {
   CAMPAIGN_LEVELS,
   FIRST_CAMPAIGN_LEVEL,
-  dateKeyToYmd,
-  formatDailyShortLabel,
   getLevelById,
   getNextLevelId,
-  getTodayUtcDateKey,
   loadLevelById,
-  parseDailyDateKey,
   parseEndlessOrder,
-  registerDailyLevel,
   registerEndlessLevel,
 } from './levels/campaign';
 import { createDefaultRepository } from './persistence/apiRepository';
 import {
   createDefaultProgress,
   type AuthSession,
-  type DailyLeaderboardResponse,
   type PlayerProgress,
   type PlayerSettings,
   type ProgressRepository,
@@ -39,7 +33,6 @@ import { getRegionForLevelOrder } from './scene/RegionRegistry';
 import { REGION_AUDIO_PROFILES, SoundEngine, soundEngine } from './scene/sound';
 import { installDebugHarness, isDebugHarnessEnabled } from './eval/debugHarness';
 import { ControlDock } from './ui/ControlDock';
-import { DailyLeaderboardModal } from './ui/DailyLeaderboardPanel';
 import { LevelSelectSheet } from './ui/LevelSelectSheet';
 import { MainMenu } from './ui/MainMenu';
 import { computeBayGrade, OutcomeModal } from './ui/OutcomeModal';
@@ -77,14 +70,11 @@ const LEVEL_ONBOARDING_HINTS: Record<number, string> = {
 };
 
 /**
- * Repairs legacy saved Endless/Daily sessions created when BoosterBudget::default()
+ * Repairs legacy saved Endless sessions created when BoosterBudget::default()
  * set extraBay to 0 despite maxExtraBays > 0, so players can unlock '+' bays immediately.
  */
 function normalizeExtraBayBudget(state: GameState): GameState {
-  if (
-    parseEndlessOrder(state.levelId) === null &&
-    parseDailyDateKey(state.levelId) === null
-  ) {
+  if (parseEndlessOrder(state.levelId) === null) {
     return state;
   }
   const remainingSlots = Math.max(0, state.maxExtraBays - state.extraBaysUnlocked);
@@ -134,9 +124,7 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
   });
   const [syncBusy, setSyncBusy] = useState(false);
   const [welcomeSyncOpen, setWelcomeSyncOpen] = useState(false);
-  const [dailyLeaderboardOpen, setDailyLeaderboardOpen] = useState(false);
-  const [dailyLeaderboard, setDailyLeaderboard] = useState<DailyLeaderboardResponse | null>(null);
-  const [dailyLeaderboardLoading, setDailyLeaderboardLoading] = useState(false);
+  const [endlessLoading, setEndlessLoading] = useState(false);
 
   const toastTimerRef = useRef<number | null>(null);
   const outcomeFallbackRef = useRef<number | null>(null);
@@ -159,22 +147,6 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
     }, 1700);
   }, []);
 
-  const refreshDailyLeaderboard = useCallback(
-    async (dateKey: string) => {
-      if (!repository.fetchDailyLeaderboard) return;
-      setDailyLeaderboardLoading(true);
-      try {
-        const board = await repository.fetchDailyLeaderboard(dateKey);
-        if (board) {
-          setDailyLeaderboard(board);
-        }
-      } finally {
-        setDailyLeaderboardLoading(false);
-      }
-    },
-    [repository],
-  );
-
   const handleShareCard = useCallback(
     async (input: VictoryCardInput) => {
       try {
@@ -188,14 +160,6 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
     },
     [showToast],
   );
-
-  useEffect(() => {
-    if (!authSession.authenticated) {
-      setDailyLeaderboard(null);
-      return;
-    }
-    void refreshDailyLeaderboard(getTodayUtcDateKey());
-  }, [authSession.authenticated, refreshDailyLeaderboard]);
 
   // Pause the completion timer whenever manually paused, tab is hidden, or in the menu.
   useEffect(() => {
@@ -292,30 +256,8 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
         let resolvedLevelId =
           playParam ??
           (hasClearedAny || hasActiveMoves ? savedProgress.currentLevelId : CAMPAIGN_LEVELS[0].id);
-
-        const todayKey = getTodayUtcDateKey();
-        const savedDailyKey = parseDailyDateKey(resolvedLevelId);
-        if (savedDailyKey !== null) {
-          const dailyRec = savedProgress.dailyChallenges?.[savedDailyKey];
-          const canResumeTodayDaily =
-            savedDailyKey === todayKey &&
-            dailyRec?.status === 'in_progress' &&
-            savedProgress.activeSession?.levelId === resolvedLevelId &&
-            savedProgress.activeSession.state.status === 'playing';
-          if (canResumeTodayDaily) {
-            if (savedProgress.activeSession?.levelDefinition) {
-              registerDailyLevel(savedProgress.activeSession.levelDefinition);
-            } else {
-              const client = deadlockProbeClientRef.current;
-              if (client) {
-                const dailyLvl = await client.generateDailyLevel(dateKeyToYmd(savedDailyKey));
-                if (cancelled) return;
-                registerDailyLevel(dailyLvl);
-              }
-            }
-          } else {
-            resolvedLevelId = CAMPAIGN_LEVELS[0].id;
-          }
+        if (resolvedLevelId.startsWith('daily-')) {
+          resolvedLevelId = CAMPAIGN_LEVELS[0].id;
         }
 
         const endlessOrder = parseEndlessOrder(resolvedLevelId);
@@ -396,10 +338,7 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
         nextState.status === 'playing'
           ? {
               levelId: level.id,
-              levelDefinition:
-                parseEndlessOrder(level.id) !== null || parseDailyDateKey(level.id) !== null
-                  ? level
-                  : undefined,
+              levelDefinition: parseEndlessOrder(level.id) !== null ? level : undefined,
               state: nextState,
               past: nextHistory,
               savedAt: new Date().toISOString(),
@@ -467,6 +406,7 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
       if (endlessOrder !== null && !(options?.reuseCurrent && existing.id === levelId)) {
         const client = deadlockProbeClientRef.current;
         if (!client) return;
+        setEndlessLoading(true);
         try {
           const generated = await client.generateEndlessLevel(endlessOrder);
           if (startRequestIdRef.current !== reqId) return;
@@ -475,6 +415,10 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
         } catch {
           if (startRequestIdRef.current === reqId) {
             showToast('Failed to generate endless level. Please try again.');
+          }
+        } finally {
+          if (startRequestIdRef.current === reqId) {
+            setEndlessLoading(false);
           }
         }
         return;
@@ -485,89 +429,6 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
     },
     [engine, activateLevel, showToast],
   );
-
-  const startDailyChallenge = useCallback(async (): Promise<void> => {
-    if (!engine) return;
-    const todayKey = getTodayUtcDateKey();
-    const dailyId = `daily-${todayKey}`;
-    const existingRec = progress.dailyChallenges?.[todayKey];
-    if (existingRec && (existingRec.status === 'won' || existingRec.status === 'lost')) {
-      showToast("Today's Daily Challenge try is already used — come back tomorrow!");
-      return;
-    }
-
-    // If today's daily attempt is already loaded and active in memory, resume without resetting!
-    if (currentLevel.id === dailyId && gameState && gameState.status === 'playing') {
-      setScreen('playing');
-      return;
-    }
-
-    // If today's daily attempt is saved in activeDailySession (even if user switched to campaign),
-    // restore its exact mid-game state so 1-try cannot be reset!
-    const savedDailySnap =
-      progress.activeDailySession?.levelId === dailyId
-        ? progress.activeDailySession
-        : progress.activeSession?.levelId === dailyId
-          ? progress.activeSession
-          : null;
-    if (savedDailySnap && savedDailySnap.state.status === 'playing') {
-      let dailyLvl = savedDailySnap.levelDefinition ?? null;
-      if (!dailyLvl) {
-        const client = deadlockProbeClientRef.current;
-        if (!client) return;
-        dailyLvl = await client.generateDailyLevel(dateKeyToYmd(todayKey));
-      }
-      registerDailyLevel(dailyLvl);
-      setCurrentLevel(dailyLvl);
-      setGameState(normalizeExtraBayBudget(savedDailySnap.state));
-      setHistory(savedDailySnap.past.map(normalizeExtraBayBudget));
-      setLastEvents([]);
-      setSyncKind('level');
-      setEventTick((n) => n + 1);
-      setUnsolvableLocked(false);
-      setOutcomeReady(false);
-      setManualPaused(false);
-      setDisplayedSeconds(0);
-      setCompletionSeconds(null);
-      levelTimerRef.current.reset();
-      setHintVehicleId(null);
-      setHintLoading(false);
-      setScreen('playing');
-      return;
-    }
-
-    const reqId = ++startRequestIdRef.current;
-    const client = deadlockProbeClientRef.current;
-    if (!client) return;
-    try {
-      const dailyLvl = await client.generateDailyLevel(dateKeyToYmd(todayKey));
-      if (startRequestIdRef.current !== reqId) return;
-      registerDailyLevel(dailyLvl);
-      const updated = await repository.recordDailyChallenge({
-        dateKey: todayKey,
-        status: 'in_progress',
-        moves: 0,
-        startedAt: new Date().toISOString(),
-      });
-      setProgress(updated);
-      activateLevel(dailyLvl, true);
-      showToast(`Daily Challenge (${formatDailyShortLabel(todayKey)}) · 1 try only!`);
-    } catch {
-      if (startRequestIdRef.current === reqId) {
-        showToast('Failed to load Daily Challenge. Please try again.');
-      }
-    }
-  }, [
-    engine,
-    progress.dailyChallenges,
-    progress.activeDailySession,
-    progress.activeSession,
-    currentLevel.id,
-    gameState,
-    repository,
-    activateLevel,
-    showToast,
-  ]);
 
   const dispatchAction = useCallback(
     (action: GameAction) => {
@@ -625,13 +486,11 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
         return;
       }
 
-      let wonElapsedSecs: number | null = null;
       if (result.state.status === 'playing') {
         levelTimerRef.current.start();
         setManualPaused(false);
       } else if (result.state.status === 'won') {
         const finalSecs = levelTimerRef.current.finishSeconds();
-        wonElapsedSecs = finalSecs;
         setDisplayedSeconds(finalSecs);
         setCompletionSeconds(finalSecs);
         setManualPaused(false);
@@ -678,44 +537,16 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
         }, fallbackMs);
       }
 
-      const dailyDateKey = parseDailyDateKey(currentLevel.id);
       if (result.state.status === 'won') {
         const earnedGrade = computeBayGrade(
           currentLevel.bayCount,
           result.state.extraBaysUnlocked,
         ).grade;
-        if (dailyDateKey) {
-          void repository
-            .recordDailyChallenge({
-              dateKey: dailyDateKey,
-              status: 'won',
-              moves: result.state.moveCount,
-              grade: earnedGrade,
-              elapsedSeconds: wonElapsedSecs,
-              startedAt: new Date().toISOString(),
-              completedAt: new Date().toISOString(),
-            })
-            .then((saved) => {
-              setProgress(saved);
-              void refreshDailyLeaderboard(dailyDateKey);
-            });
-        } else {
-          void repository
-            .recordLevelCompletion(currentLevel.id, {
-              moves: result.state.moveCount,
-              pureClear: result.state.boostersUsedCount === 0,
-              grade: earnedGrade,
-            })
-            .then(setProgress);
-        }
-      } else if (result.state.status === 'lost' && dailyDateKey) {
         void repository
-          .recordDailyChallenge({
-            dateKey: dailyDateKey,
-            status: 'lost',
+          .recordLevelCompletion(currentLevel.id, {
             moves: result.state.moveCount,
-            startedAt: new Date().toISOString(),
-            completedAt: new Date().toISOString(),
+            pureClear: result.state.boostersUsedCount === 0,
+            grade: earnedGrade,
           })
           .then(setProgress);
       } else {
@@ -729,7 +560,6 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
       currentLevel,
       repository,
       persistActiveSession,
-      refreshDailyLeaderboard,
       showToast,
     ],
   );
@@ -880,10 +710,8 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
       schemaVersion: 1,
       currentLevelId: firstId,
       levels: {},
-      dailyChallenges: progress.dailyChallenges,
       settings: progress.settings,
       activeSession: null,
-      activeDailySession: progress.activeDailySession ?? null,
       updatedAt: new Date().toISOString(),
     };
     setProgress(resetProgress);
@@ -910,8 +738,6 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
     showToast('Cleared levels reset');
   }, [
     repository,
-    progress.dailyChallenges,
-    progress.activeDailySession,
     progress.settings,
     screen,
     startLevel,
@@ -1046,7 +872,6 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
         void startLevel(lvlId, true);
       },
       startEndlessLevel: (order: number) => startLevel(`level-${order}`, true),
-      startDailyChallenge: () => startDailyChallenge(),
       requestHint: () => handleRequestHint(),
       hintVehicleId,
       setSpeed: (speed: 1 | 2) => handleUpdateSettings({ speedMultiplier: speed }),
@@ -1065,7 +890,6 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
     dispatchAction,
     handleUndo,
     startLevel,
-    startDailyChallenge,
     handleRequestHint,
     handleUpdateSettings,
   ]);
@@ -1114,48 +938,15 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
     (gameState.status === 'playing' || gameState.status === 'lost');
   const canShuffle = gameState.status === 'playing' && gameState.vehicles.length >= 2;
   const speedMultiplier = progress.settings.speedMultiplier;
-  const todayDateKey = getTodayUtcDateKey();
-  const currentDailyDateKey = parseDailyDateKey(currentLevel.id);
-  const isDailyLevel = currentDailyDateKey !== null;
-  const currentDailyLabel = currentDailyDateKey
-    ? formatDailyShortLabel(currentDailyDateKey)
-    : undefined;
-
-  const todayDailyRecord = progress.dailyChallenges?.[todayDateKey];
-  const todayBoard = dailyLeaderboard?.dateKey === todayDateKey ? dailyLeaderboard : null;
-  const activeDailyBoard =
-    currentDailyDateKey && dailyLeaderboard?.dateKey === currentDailyDateKey
-      ? dailyLeaderboard
-      : null;
-
-  const shareTodayDailyCardFromMenu = () => {
-    if (!todayDailyRecord || todayDailyRecord.status !== 'won') return;
-    const grade = todayDailyRecord.grade ?? 'A+';
-    const gradeLabel =
-      grade === 'A+'
-        ? 'Base Bays Only!'
-        : grade === 'A'
-          ? '+1 Extra Bay'
-          : grade === 'B'
-            ? '+2 Extra Bays'
-            : 'Cleared';
-    void handleShareCard({
-      isDaily: true,
-      dailyDateKey: todayDateKey,
-      dailyDateLabel: formatDailyShortLabel(todayDateKey),
-      dailyRank: todayBoard?.myRank ?? null,
-      dailyTotalFinishers: todayBoard?.totalFinishers ?? null,
-      levelOrder: 1,
-      levelTitle: 'Daily Challenge',
-      difficulty: 'expert',
-      regionId: 'america',
-      grade,
-      gradeLabel,
-      moves: todayDailyRecord.moves,
-      elapsedSeconds: todayDailyRecord.elapsedSeconds ?? null,
-      playerName: authSession.displayName,
-    });
-  };
+  let highestEndlessCleared = 300;
+  for (const [id, rec] of Object.entries(progress.levels)) {
+    if (!rec.completed) continue;
+    const ord = parseEndlessOrder(id);
+    if (ord !== null && ord > highestEndlessCleared) {
+      highestEndlessCleared = ord;
+    }
+  }
+  const nextEndlessOrder = highestEndlessCleared + 1;
 
   return (
     <div className="app-viewport">
@@ -1166,9 +957,8 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
             hasActiveSession={history.length > 0 && gameState.status === 'playing'}
             totalLevels={CAMPAIGN_LEVELS.length}
             records={progress.levels}
-            todayDateKey={todayDateKey}
-            todayDailyRecord={todayDailyRecord}
-            dailyFinishersCount={todayBoard ? todayBoard.totalFinishers : null}
+            nextEndlessOrder={nextEndlessOrder}
+            endlessLoading={endlessLoading}
             onPlay={() => {
               soundEngine.unlockSync();
               if (
@@ -1180,17 +970,10 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
                 setScreen('playing');
               }
             }}
-            onPlayDaily={() => {
+            onPlayEndless={() => {
               soundEngine.unlockSync();
-              void startDailyChallenge();
+              void startLevel(`level-${nextEndlessOrder}`, true);
             }}
-            onOpenDailyLeaderboard={() => {
-              setDailyLeaderboardOpen(true);
-              if (authSession.authenticated) {
-                void refreshDailyLeaderboard(todayDateKey);
-              }
-            }}
-            onShareDailyCard={shareTodayDailyCardFromMenu}
             onOpenLevels={() => setLevelSheetOpen(true)}
             onOpenSettings={() => setSettingsOpen(true)}
           />
@@ -1239,41 +1022,28 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
                     soundEngine.unlockSync();
                     setLevelSheetOpen(true);
                   }}
-                  aria-label={
-                    isDailyLevel
-                      ? `Daily Challenge ${currentDailyLabel}: ${currentLevel.title}`
-                      : `Level ${currentLevel.order}: ${currentLevel.title}`
-                  }
+                  aria-label={`Level ${currentLevel.order}: ${currentLevel.title}`}
                 >
-                  {isDailyLevel ? (
-                    <>
-                      <span className="hud-diff-tag hud-diff-tag--daily">1 TRY</span>
-                      <span>DAILY · {currentDailyLabel}</span>
-                    </>
-                  ) : (
-                    <>
-                      {(currentLevel.difficulty === 'easy' ||
-                        currentLevel.difficulty === 'hard' ||
-                        currentLevel.difficulty === 'expert') && (
-                        <span
-                          className={`hud-diff-tag ${
-                            currentLevel.difficulty === 'expert'
-                              ? 'hud-diff-tag--super'
-                              : currentLevel.difficulty === 'hard'
-                                ? 'hud-diff-tag--hard'
-                                : 'hud-diff-tag--easy'
-                          }`}
-                        >
-                          {currentLevel.difficulty === 'expert'
-                            ? 'SUPER HARD'
-                            : currentLevel.difficulty === 'hard'
-                              ? 'HARD'
-                              : 'EASY'}
-                        </span>
-                      )}
-                      <span>LEVEL {currentLevel.order}</span>
-                    </>
+                  {(currentLevel.difficulty === 'easy' ||
+                    currentLevel.difficulty === 'hard' ||
+                    currentLevel.difficulty === 'expert') && (
+                    <span
+                      className={`hud-diff-tag ${
+                        currentLevel.difficulty === 'expert'
+                          ? 'hud-diff-tag--super'
+                          : currentLevel.difficulty === 'hard'
+                            ? 'hud-diff-tag--hard'
+                            : 'hud-diff-tag--easy'
+                      }`}
+                    >
+                      {currentLevel.difficulty === 'expert'
+                        ? 'SUPER HARD'
+                        : currentLevel.difficulty === 'hard'
+                          ? 'HARD'
+                          : 'EASY'}
+                    </span>
                   )}
+                  <span>LEVEL {currentLevel.order}</span>
                 </button>
                 <button
                   type="button"
@@ -1320,16 +1090,12 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
             {/* Bigger Chunky Mobile Candy Bottom Buttons */}
             <ControlDock
               canUndo={history.length > 0}
-              canRestart={!isDailyLevel}
+              canRestart
               canShuffle={canShuffle}
               canHint={gameState.status === 'playing' && gameState.vehicles.length > 0}
               hintLoading={hintLoading}
               onUndo={handleUndo}
               onRestart={() => {
-                if (isDailyLevel) {
-                  showToast('Daily Challenge is 1 try only!');
-                  return;
-                }
                 if (
                   history.length === 0 &&
                   gameState.moveCount === 0 &&
@@ -1413,9 +1179,7 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
                   </div>
                   <h2 className="modal-title">Paused</h2>
                   <p className="modal-subtitle">
-                    {isDailyLevel
-                      ? `Daily · ${currentDailyLabel}`
-                      : `Level ${currentLevel.order} · ${currentLevel.title}`}
+                    Level {currentLevel.order} · {currentLevel.title}
                   </p>
                   <div className="pause-clock">{formatClock(displayedSeconds)}</div>
                   <div className="modal-actions">
@@ -1445,21 +1209,11 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
               <OutcomeModal
                 level={currentLevel}
                 state={gameState}
-                isDaily={isDailyLevel}
-                dailyDateLabel={currentDailyLabel}
-                dailyLeaderboard={activeDailyBoard}
-                dailyLeaderboardLoading={dailyLeaderboardLoading}
-                authenticated={authSession.authenticated}
                 unsolvableLocked={unsolvableLocked}
                 hasNextLevel={nextLevelId !== null}
                 canUndo={history.length > 0}
                 canUnlockBay={canUnlockBay}
                 elapsedSeconds={completionSeconds}
-                onOpenSignIn={() => {
-                  setOutcomeReady(false);
-                  setScreen('menu');
-                  setSettingsOpen(true);
-                }}
                 onShareCard={() => {
                   const gradeInfo = computeBayGrade(
                     Math.max(1, currentLevel.bayCount),
@@ -1469,11 +1223,6 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
                     currentLevel.passengerRuns.reduce((sum, r) => sum + r.count, 0) +
                     (currentLevel.gatedPassengerRuns ?? []).reduce((sum, r) => sum + r.count, 0);
                   return handleShareCard({
-                    isDaily: isDailyLevel,
-                    dailyDateKey: currentDailyDateKey,
-                    dailyDateLabel: currentDailyLabel ?? null,
-                    dailyRank: activeDailyBoard?.myRank ?? null,
-                    dailyTotalFinishers: activeDailyBoard?.totalFinishers ?? null,
                     levelOrder: currentLevel.order,
                     levelTitle: currentLevel.title,
                     difficulty: currentLevel.difficulty,
@@ -1491,22 +1240,10 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
                   if (nextLevelId) void startLevel(nextLevelId);
                 }}
                 onRestart={() => {
-                  if (!isDailyLevel) {
-                    void startLevel(currentLevel.id, true, { reuseCurrent: true });
-                  }
+                  void startLevel(currentLevel.id, true, { reuseCurrent: true });
                 }}
                 onUndo={handleUndo}
                 onUnlockBay={handleUnlockBay}
-                onBackToMenu={() => {
-                  setOutcomeReady(false);
-                  if (isDailyLevel) {
-                    const fallbackCampaignId =
-                      CAMPAIGN_LEVELS.find((l) => !progress.levels[l.id]?.completed)?.id ??
-                      CAMPAIGN_LEVELS[0].id;
-                    void startLevel(fallbackCampaignId, false);
-                  }
-                  setScreen('menu');
-                }}
               />
             )}
           </div>
@@ -1576,29 +1313,12 @@ export const App: React.FC<AppProps> = ({ repository = defaultRepository }) => {
           onClose={() => setSettingsOpen(false)}
         />
 
-        <DailyLeaderboardModal
-          open={dailyLeaderboardOpen}
-          dateLabel={formatDailyShortLabel(todayDateKey)}
-          board={todayBoard}
-          loading={dailyLeaderboardLoading}
-          authenticated={authSession.authenticated}
-          canShareCard={todayDailyRecord?.status === 'won'}
-          onShareCard={shareTodayDailyCardFromMenu}
-          onOpenSignIn={() => {
-            setDailyLeaderboardOpen(false);
-            setSettingsOpen(true);
-          }}
-          onRefresh={() => void refreshDailyLeaderboard(todayDateKey)}
-          onClose={() => setDailyLeaderboardOpen(false)}
-        />
-
         <WelcomeSyncModal
           open={
             welcomeSyncOpen &&
             screen === 'menu' &&
             !settingsOpen &&
             !levelSheetOpen &&
-            !dailyLeaderboardOpen &&
             !authSession.authenticated
           }
           busy={syncBusy}

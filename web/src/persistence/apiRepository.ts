@@ -4,8 +4,6 @@ import {
   type ActiveSessionSnapshot,
   type AuthSession,
   type BayGrade,
-  type DailyChallengeRecord,
-  type DailyLeaderboardResponse,
   type PlayerProgress,
   type PlayerSettings,
   type ProgressRepository,
@@ -45,8 +43,8 @@ function markSyncOptIn(enabled: boolean): void {
  * with a `LocalStorageRepository` cache so gameplay stays instant and 100% playable offline.
  *
  * Syncs over same-origin or CORS `HttpOnly` session cookies (`credentials: 'include'`),
- * merges monotonically on both client and server (preserving best grades/moves and strict
- * 1-try finalized Daily Challenges), and auto-retries when the browser comes back online.
+ * merges monotonically on both client and server (preserving best grades and moves),
+ * and auto-retries when the browser comes back online.
  */
 export class ApiRepository implements ProgressRepository {
   private readonly baseUrl: string;
@@ -205,11 +203,6 @@ export class ApiRepository implements ProgressRepository {
     }
   }
 
-  async recordDailyChallenge(record: DailyChallengeRecord): Promise<PlayerProgress> {
-    const next = await this.localCache.recordDailyChallenge(record);
-    return this.pushRemote(next, false);
-  }
-
   async saveActiveSession(
     session: ActiveSessionSnapshot | null,
   ): Promise<PlayerProgress> {
@@ -321,25 +314,6 @@ export class ApiRepository implements ProgressRepository {
     }
     markSyncOptIn(false);
     this.setSyncStatus('local_only');
-  }
-
-  async fetchDailyLeaderboard(dateKey: string): Promise<DailyLeaderboardResponse | null> {
-    try {
-      const response = await this.fetchImpl(
-        `${this.baseUrl}/api/v1/daily/${encodeURIComponent(dateKey)}/leaderboard`,
-        {
-          method: 'GET',
-          credentials: 'include',
-          headers: { Accept: 'application/json' },
-        },
-      );
-      if (!response.ok || !isJsonResponse(response)) {
-        return null;
-      }
-      return (await response.json()) as DailyLeaderboardResponse;
-    } catch {
-      return null;
-    }
   }
 }
 

@@ -130,7 +130,6 @@ Generated via `scripts/gen_shaped_levels.py` (`21..55`) and `scripts/generate_ca
 
 ## Shipped Polish & Completed Milestones
 
-- **Daily Challenge Highscore Leaderboard** (`bus-server` + `web/`): SQLite `daily_scores` table, `GET /api/v1/leaderboards/daily/:dateKey`, and Daily Board UI ordered by first to clear (showing grade, clear time, and finish time).
 - **Shareable Victory Cards** (`web/src/ui/victoryCard.ts`): Client-side `1080×1350` image-only PNG victory cards with native Web Share API + desktop download fallback.
 - **First-Time Mechanic Intro Callouts** (`web/src/App.tsx`): Contextual onboarding toasts on debut levels (`Lv 1–120`).
-- **Two-Step Locked Pull-Pins, 24-Seat Fire Trucks & Orange Rope Tethers**: Shipped across all 300 campaign levels plus procedural Endless `301+` and Daily Challenge generators.
+- **Two-Step Locked Pull-Pins, 24-Seat Fire Trucks & Orange Rope Tethers**: Shipped across all 300 campaign levels plus procedural Endless `301+` mode (accessible directly from the Main Menu quick button).

@@ -28,7 +28,6 @@ export interface TrafficEverywhereDebugApi {
   restart: () => void;
   startLevel: (levelId: string) => void;
   startEndlessLevel: (order: number) => Promise<void>;
-  startDailyChallenge: () => Promise<void>;
   requestHint: () => Promise<string | null>;
   hintVehicleId: string | null;
   setSpeed: (speed: 1 | 2) => void;

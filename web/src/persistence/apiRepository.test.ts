@@ -29,7 +29,7 @@ function jsonRes(body: unknown, status = 200): Response {
 }
 
 describe('ApiRepository — write-through cache, monotonic merge & offline fallback', () => {
-  it('merges local and remote progress monotonically without losing best grades or finalized dailies', () => {
+  it('merges local and remote progress monotonically without losing best grades or moves', () => {
     const local: PlayerProgress = {
       ...createDefaultProgress('level-02'),
       levels: {
@@ -39,16 +39,6 @@ describe('ApiRepository — write-through cache, monotonic merge & offline fallb
           pureClear: true,
           bestGrade: 'A+',
           updatedAt: '2026-12-17T10:00:00Z',
-        },
-      },
-      dailyChallenges: {
-        '2026-12-17': {
-          dateKey: '2026-12-17',
-          status: 'won',
-          moves: 15,
-          grade: 'A',
-          startedAt: '2026-12-17T08:00:00Z',
-          completedAt: '2026-12-17T08:04:00Z',
         },
       },
       updatedAt: '2026-12-17T10:00:00Z',
@@ -71,14 +61,6 @@ describe('ApiRepository — write-through cache, monotonic merge & offline fallb
           updatedAt: '2026-12-17T11:00:00Z',
         },
       },
-      dailyChallenges: {
-        '2026-12-17': {
-          dateKey: '2026-12-17',
-          status: 'in_progress',
-          moves: null,
-          startedAt: '2026-12-17T08:00:00Z',
-        },
-      },
       updatedAt: '2026-12-17T11:00:00Z',
     };
 
@@ -86,7 +68,6 @@ describe('ApiRepository — write-through cache, monotonic merge & offline fallb
     expect(merged.levels['level-01'].bestGrade).toBe('A+');
     expect(merged.levels['level-01'].bestMoves).toBe(10);
     expect(merged.levels['level-02'].bestGrade).toBe('A');
-    expect(merged.dailyChallenges['2026-12-17'].status).toBe('won');
     expect(merged.currentLevelId).toBe('level-03');
   });
 

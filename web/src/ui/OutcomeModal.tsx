@@ -1,28 +1,20 @@
 import React, { useState } from 'react';
 import type { GameState, LevelDefinition } from '../engine/types';
-import type { BayGrade, DailyLeaderboardResponse } from '../persistence/types';
-import { DailyLeaderboardList } from './DailyLeaderboardPanel';
+import type { BayGrade } from '../persistence/types';
 
 interface OutcomeModalProps {
   level: LevelDefinition;
   state: GameState;
-  isDaily?: boolean;
-  dailyDateLabel?: string;
-  dailyLeaderboard?: DailyLeaderboardResponse | null;
-  dailyLeaderboardLoading?: boolean;
-  authenticated?: boolean;
   unsolvableLocked: boolean;
   hasNextLevel: boolean;
   canUndo: boolean;
   canUnlockBay: boolean;
   elapsedSeconds?: number | null;
   onShareCard?: () => Promise<void> | void;
-  onOpenSignIn?: () => void;
   onNextLevel: () => void;
   onRestart: () => void;
   onUndo: () => void;
   onUnlockBay: () => void;
-  onBackToMenu?: () => void;
 }
 
 export function formatDuration(totalSeconds: number): string {
@@ -63,23 +55,16 @@ export function computeBayGrade(
 export const OutcomeModal: React.FC<OutcomeModalProps> = ({
   level,
   state,
-  isDaily = false,
-  dailyDateLabel,
-  dailyLeaderboard = null,
-  dailyLeaderboardLoading = false,
-  authenticated = false,
   unsolvableLocked,
   hasNextLevel,
   canUndo,
   canUnlockBay,
   elapsedSeconds,
   onShareCard,
-  onOpenSignIn,
   onNextLevel,
   onRestart,
   onUndo,
   onUnlockBay,
-  onBackToMenu,
 }) => {
   const [sharing, setSharing] = useState(false);
 
@@ -104,13 +89,9 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
           <div className="modal-emoji" aria-hidden="true">
             {gradeInfo.grade}
           </div>
-          <h2 className="modal-title">
-            {isDaily ? `Daily Clear! (${dailyDateLabel ?? ''})` : `Level ${level.order} Clear!`}
-          </h2>
+          <h2 className="modal-title">Level {level.order} Clear!</h2>
           <p className="modal-subtitle">
-            {isDaily
-              ? `1-try Daily Challenge complete · ${gradeInfo.stars}`
-              : `${level.title} · ${gradeInfo.stars}`}
+            {level.title} · {gradeInfo.stars}
           </p>
 
           <div className={`modal-stats${elapsedSeconds != null ? ' modal-stats--four' : ''}`}>
@@ -133,22 +114,6 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
               <span className="stat-key">{gradeInfo.label}</span>
             </div>
           </div>
-
-          {isDaily && (
-            <div className="daily-lb-inline">
-              <div className="daily-lb-inline-title">
-                Today&apos;s Finishers
-                {dailyLeaderboard?.myRank ? ` · You placed #${dailyLeaderboard.myRank}` : ''}
-              </div>
-              <DailyLeaderboardList
-                board={dailyLeaderboard}
-                loading={dailyLeaderboardLoading}
-                authenticated={authenticated}
-                compact
-                onOpenSignIn={onOpenSignIn}
-              />
-            </div>
-          )}
 
           <div className="modal-actions">
             {onShareCard && (
@@ -177,34 +142,22 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
                 {sharing ? 'Preparing Card…' : 'Share Victory Card'}
               </button>
             )}
-            {isDaily ? (
+            {hasNextLevel && (
               <button
                 type="button"
                 className="modal-btn modal-btn--primary"
-                onClick={onBackToMenu}
+                onClick={onNextLevel}
               >
-                Back to Menu
+                Next Level →
               </button>
-            ) : (
-              <>
-                {hasNextLevel && (
-                  <button
-                    type="button"
-                    className="modal-btn modal-btn--primary"
-                    onClick={onNextLevel}
-                  >
-                    Next Level →
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="modal-btn modal-btn--secondary"
-                  onClick={onRestart}
-                >
-                  Replay Level
-                </button>
-              </>
             )}
+            <button
+              type="button"
+              className="modal-btn modal-btn--secondary"
+              onClick={onRestart}
+            >
+              Replay Level
+            </button>
           </div>
         </div>
       </div>
@@ -212,7 +165,6 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
   }
 
   const isAmbulanceExpired = state.lossReason === 'ambulance_expired';
-  const dailyEnded = isDaily && state.status === 'lost';
 
   return (
     <div
@@ -226,97 +178,79 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
           !
         </div>
         <h2 className="modal-title">
-          {dailyEnded
-            ? 'Daily Try Ended!'
-            : state.lossReason === 'ambulance_expired'
-              ? 'Ambulance Expired!'
-              : unsolvableLocked && state.status === 'playing'
-                ? 'No Moves Left!'
-                : 'Bays Full!'}
+          {state.lossReason === 'ambulance_expired'
+            ? 'Ambulance Expired!'
+            : unsolvableLocked && state.status === 'playing'
+              ? 'No Moves Left!'
+              : 'Bays Full!'}
         </h2>
         <p className="modal-subtitle">
-          {dailyEnded
-            ? 'Your 1 daily attempt is finished for today. Come back tomorrow for a brand-new global Daily Challenge!'
-            : state.lossReason === 'ambulance_expired'
-              ? 'An emergency ambulance ran out of turns in the lot! Clear its path before its countdown hits 0.'
-              : state.lossReason === 'bays_full'
-                ? canUnlockBay
-                  ? 'All open bays are full. Unlock a locked + bay to keep going (lowers grade) or reset for A+.'
-                  : 'All 7 boarding bays are full with no matching passengers on the active loop.'
-                : unsolvableLocked && state.status === 'playing'
-                  ? 'This board is locked in an unsolvable state. Undo, shuffle, or unlock an extra bay.'
-                  : 'No remaining vehicles have a clear exit path.'}
+          {state.lossReason === 'ambulance_expired'
+            ? 'An emergency ambulance ran out of turns in the lot! Clear its path before its countdown hits 0.'
+            : state.lossReason === 'bays_full'
+              ? canUnlockBay
+                ? 'All open bays are full. Unlock a locked + bay to keep going (lowers grade) or reset for A+.'
+                : 'All 7 boarding bays are full with no matching passengers on the active loop.'
+              : unsolvableLocked && state.status === 'playing'
+                ? 'This board is locked in an unsolvable state. Undo, shuffle, or unlock an extra bay.'
+                : 'No remaining vehicles have a clear exit path.'}
         </p>
 
         <div className="modal-actions">
-          {dailyEnded ? (
+          {canUnlockBay && (
             <button
               type="button"
               className="modal-btn modal-btn--primary"
-              onClick={onBackToMenu}
+              onClick={onUnlockBay}
             >
-              Back to Menu
+              ＋ Unlock Bay #{state.bays.length + 1}
             </button>
-          ) : (
-            <>
-              {canUnlockBay && (
-                <button
-                  type="button"
-                  className="modal-btn modal-btn--primary"
-                  onClick={onUnlockBay}
-                >
-                  ＋ Unlock Bay #{state.bays.length + 1}
-                </button>
-              )}
-              {!isDaily && (
-                <button
-                  type="button"
-                  className={`modal-btn ${canUnlockBay ? 'modal-btn--secondary' : 'modal-btn--primary'}`}
-                  onClick={onRestart}
-                >
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                    style={{ verticalAlign: '-0.18em', marginRight: '6px' }}
-                  >
-                    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-                    <polyline points="21 3 21 9 15 9" />
-                  </svg>
-                  Reset Level
-                </button>
-              )}
-              {canUndo && (
-                <button
-                  type="button"
-                  className="modal-btn modal-btn--secondary"
-                  onClick={onUndo}
-                >
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                    style={{ verticalAlign: '-0.18em', marginRight: '6px' }}
-                  >
-                    <path d="M9 14L4 9l5-5" />
-                    <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
-                  </svg>
-                  Undo Last Move
-                </button>
-              )}
-            </>
+          )}
+          <button
+            type="button"
+            className={`modal-btn ${canUnlockBay ? 'modal-btn--secondary' : 'modal-btn--primary'}`}
+            onClick={onRestart}
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              style={{ verticalAlign: '-0.18em', marginRight: '6px' }}
+            >
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <polyline points="21 3 21 9 15 9" />
+            </svg>
+            Reset Level
+          </button>
+          {canUndo && (
+            <button
+              type="button"
+              className="modal-btn modal-btn--secondary"
+              onClick={onUndo}
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                style={{ verticalAlign: '-0.18em', marginRight: '6px' }}
+              >
+                <path d="M9 14L4 9l5-5" />
+                <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+              </svg>
+              Undo Last Move
+            </button>
           )}
         </div>
       </div>

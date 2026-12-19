@@ -4,7 +4,6 @@ import {
   type ActiveSessionSnapshot,
   type AuthSession,
   type BayGrade,
-  type DailyChallengeRecord,
   type PlayerProgress,
   type PlayerSettings,
   type ProgressRepository,
@@ -44,37 +43,6 @@ export class MemoryRepository implements ProgressRepository {
       },
       activeSession:
         this.progress.activeSession?.levelId === levelId ? null : this.progress.activeSession,
-      updatedAt: nowIso,
-    };
-    return this.progress;
-  }
-
-  async recordDailyChallenge(record: DailyChallengeRecord): Promise<PlayerProgress> {
-    const existing = this.progress.dailyChallenges[record.dateKey];
-    if (existing && (existing.status === 'won' || existing.status === 'lost')) {
-      return this.progress;
-    }
-    const nowIso = new Date().toISOString();
-    const isFinal = record.status === 'won' || record.status === 'lost';
-    const dailyId = `daily-${record.dateKey}`;
-    this.progress = {
-      ...this.progress,
-      dailyChallenges: {
-        ...this.progress.dailyChallenges,
-        [record.dateKey]: {
-          ...record,
-          startedAt: existing?.startedAt ?? record.startedAt ?? nowIso,
-          completedAt: isFinal ? (record.completedAt ?? nowIso) : undefined,
-        },
-      },
-      activeSession:
-        isFinal && this.progress.activeSession?.levelId === dailyId
-          ? null
-          : this.progress.activeSession,
-      activeDailySession:
-        isFinal && this.progress.activeDailySession?.levelId === dailyId
-          ? null
-          : (this.progress.activeDailySession ?? null),
       updatedAt: nowIso,
     };
     return this.progress;

@@ -1,11 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { LevelDefinition } from '../engine/types';
-import {
-  formatDailyShortLabel,
-  parseDailyDateKey,
-  parseEndlessOrder,
-} from '../levels/campaign';
-import type { DailyChallengeRecord, LevelRecord } from '../persistence/types';
+import { parseEndlessOrder } from '../levels/campaign';
+import type { LevelRecord } from '../persistence/types';
 import { getRegionForLevelOrder, REGION_DEFINITIONS } from '../scene/RegionRegistry';
 
 interface MainMenuProps {
@@ -13,13 +9,10 @@ interface MainMenuProps {
   hasActiveSession: boolean;
   totalLevels: number;
   records: Record<string, LevelRecord>;
-  todayDateKey: string;
-  todayDailyRecord?: DailyChallengeRecord;
-  dailyFinishersCount?: number | null;
+  nextEndlessOrder: number;
+  endlessLoading?: boolean;
   onPlay: () => void;
-  onPlayDaily: () => void;
-  onOpenDailyLeaderboard: () => void;
-  onShareDailyCard?: () => void;
+  onPlayEndless: () => void;
   onOpenLevels: () => void;
   onOpenSettings: () => void;
 }
@@ -29,13 +22,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   hasActiveSession,
   totalLevels,
   records,
-  todayDateKey,
-  todayDailyRecord,
-  dailyFinishersCount,
+  nextEndlessOrder,
+  endlessLoading = false,
   onPlay,
-  onPlayDaily,
-  onOpenDailyLeaderboard,
-  onShareDailyCard,
+  onPlayEndless,
   onOpenLevels,
   onOpenSettings,
 }) => {
@@ -45,44 +35,29 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   const clearedCount = recordList.filter((r) => r.completed).length;
   const aPlusCount = recordList.filter((r) => r.bestGrade === 'A+').length;
 
-  const dailyDateOfCurrent = parseDailyDateKey(currentLevel.id);
   const isEndless = parseEndlessOrder(currentLevel.id) !== null;
-  const currentRegion =
-    isEndless || dailyDateOfCurrent !== null
-      ? currentLevel.regionTheme
-        ? REGION_DEFINITIONS[currentLevel.regionTheme]
-        : null
-      : REGION_DEFINITIONS[getRegionForLevelOrder(currentLevel.order)];
-  const ctaTitle =
-    dailyDateOfCurrent !== null
-      ? `Resume Daily (${formatDailyShortLabel(dailyDateOfCurrent)})`
-      : hasActiveSession
-        ? `Resume Level ${currentLevel.order}`
-        : `Play Level ${currentLevel.order}`;
+  const currentRegion = isEndless
+    ? currentLevel.regionTheme
+      ? REGION_DEFINITIONS[currentLevel.regionTheme]
+      : null
+    : REGION_DEFINITIONS[getRegionForLevelOrder(currentLevel.order)];
+  const ctaTitle = hasActiveSession
+    ? `Resume Level ${currentLevel.order}`
+    : `Play Level ${currentLevel.order}`;
   const ctaSubtitle =
     isEndless && !hasActiveSession
       ? 'Mystery Region · Random on Open'
       : `${currentRegion?.name ?? 'Mystery Region'} · ${currentLevel.title}`;
 
-  const dailyDateLabel = formatDailyShortLabel(todayDateKey);
-  const dailyFinalized =
-    todayDailyRecord?.status === 'won' || todayDailyRecord?.status === 'lost';
-  const dailyBadgeText =
-    todayDailyRecord?.status === 'won'
-      ? `CLEARED · ${todayDailyRecord.grade ?? '★'}`
-      : todayDailyRecord?.status === 'lost'
-        ? 'TRY USED'
-        : todayDailyRecord?.status === 'in_progress'
-          ? 'RESUME'
-          : '1 TRY';
-  const dailySubtitle =
-    todayDailyRecord?.status === 'won'
-      ? `Cleared in ${todayDailyRecord.moves ?? 0} moves · Back tomorrow`
-      : todayDailyRecord?.status === 'lost'
-        ? '1 try used today · Come back tomorrow'
-        : todayDailyRecord?.status === 'in_progress'
-          ? 'Your 1 daily attempt is in progress'
-          : 'Same global puzzle for everyone · 1 try only';
+  const endlessTitle = isEndless ? 'New Endless Puzzle' : 'Endless Mode';
+  const endlessSubtitle = isEndless
+    ? `Roll a fresh procedural Level ${nextEndlessOrder} board`
+    : 'Random procedural puzzles · 6 regions · 12 colors';
+  const endlessBadgeText = endlessLoading
+    ? 'LOADING…'
+    : isEndless
+      ? '∞ NEW'
+      : `∞ LV ${nextEndlessOrder}`;
 
   useEffect(() => {
     if (!howToPlayOpen) return;
@@ -261,48 +236,18 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             <span className="menu-cta-sub">{ctaSubtitle}</span>
           </button>
 
-          <div className="menu-daily-group">
-            <button
-              type="button"
-              className={`menu-daily-card ${dailyFinalized ? 'menu-daily-card--done' : ''}`}
-              disabled={dailyFinalized}
-              onClick={onPlayDaily}
-            >
-              <span className="menu-daily-left">
-                <span className="menu-daily-title">Daily Challenge · {dailyDateLabel}</span>
-                <span className="menu-daily-sub">{dailySubtitle}</span>
-              </span>
-              <span
-                className={`menu-daily-pill ${
-                  todayDailyRecord?.status === 'won'
-                    ? 'menu-daily-pill--won'
-                    : todayDailyRecord?.status === 'lost'
-                      ? 'menu-daily-pill--lost'
-                      : ''
-                }`}
-              >
-                {dailyBadgeText}
-              </span>
-            </button>
-            <div className="menu-daily-actions">
-              <button
-                type="button"
-                className="menu-daily-subbtn"
-                onClick={onOpenDailyLeaderboard}
-              >
-                Daily Board{dailyFinishersCount != null ? ` (${dailyFinishersCount})` : ''}
-              </button>
-              {todayDailyRecord?.status === 'won' && onShareDailyCard && (
-                <button
-                  type="button"
-                  className="menu-daily-subbtn menu-daily-subbtn--share"
-                  onClick={onShareDailyCard}
-                >
-                  Share Card
-                </button>
-              )}
-            </div>
-          </div>
+          <button
+            type="button"
+            className="menu-endless-card"
+            disabled={endlessLoading}
+            onClick={onPlayEndless}
+          >
+            <span className="menu-endless-left">
+              <span className="menu-endless-title">{endlessTitle}</span>
+              <span className="menu-endless-sub">{endlessSubtitle}</span>
+            </span>
+            <span className="menu-endless-pill">{endlessBadgeText}</span>
+          </button>
 
           <div className="menu-secondary-row">
             <button

@@ -1357,26 +1357,3 @@ pub fn generate_endless_level_with_seed(level_order: u32, entropy_seed: u64) -> 
     }
     curated_fallback_level(level_order, Some(entropy_seed))
 }
-
-/// Deterministically generates the global Daily Challenge level for a UTC date `YYYYMMDD`
-/// (e.g. `20261216`). Every player on that UTC day receives the exact same validated,
-/// booster-free solvable puzzle.
-pub fn generate_daily_level(date_yyyymmdd: u32) -> LevelDefinition {
-    let year = date_yyyymmdd / 10_000;
-    let month = (date_yyyymmdd / 100) % 100;
-    let day = date_yyyymmdd % 100;
-    let daily_seed =
-        ((date_yyyymmdd as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)) ^ 0xD411_CA11_E96E_2026;
-    let synthetic_order = 101 + (date_yyyymmdd % 29);
-
-    let mut level = generate_endless_level_with_seed(synthetic_order, daily_seed);
-    let region_label = level
-        .region_theme
-        .map(region_title_prefix)
-        .unwrap_or("World Tour");
-    level.id = format!("daily-{year:04}-{month:02}-{day:02}");
-    level.order = 0;
-    level.title = format!("Daily · {region_label}");
-    level.difficulty = Difficulty::Hard;
-    level
-}

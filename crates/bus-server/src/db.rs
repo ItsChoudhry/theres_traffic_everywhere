@@ -78,179 +78,10 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
             updated_at TEXT NOT NULL
         );
 
-        CREATE TABLE IF NOT EXISTS daily_scores (
-            date_key TEXT NOT NULL,
-            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            grade TEXT,
-            elapsed_seconds INTEGER,
-            moves INTEGER,
-            completed_at TEXT NOT NULL,
-            PRIMARY KEY (date_key, user_id)
-        );
-        CREATE INDEX IF NOT EXISTS idx_daily_scores_date_order
-            ON daily_scores(date_key, completed_at ASC);
+        DROP TABLE IF EXISTS daily_scores;
         ",
     )?;
-    backfill_daily_scores(conn)?;
     Ok(())
-}
-
-pub fn is_valid_date_key(date_key: &str) -> bool {
-    let bytes = date_key.as_bytes();
-    bytes.len() == 10
-        && bytes[4] == b'-'
-        && bytes[7] == b'-'
-        && bytes
-            .iter()
-            .enumerate()
-            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
-}
-
-fn backfill_daily_scores(conn: &Connection) -> rusqlite::Result<()> {
-    let mut stmt = conn.prepare("SELECT user_id, data_json, updated_at FROM progress")?;
-    let rows = stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-        ))
-    })?;
-    let mut items = Vec::new();
-    for row in rows {
-        items.push(row?);
-    }
-    drop(stmt);
-    for (user_id, raw_json, fallback_ts) in items {
-        if let Ok(val) = serde_json::from_str::<Value>(&raw_json) {
-            sync_daily_scores_from_progress(conn, &user_id, &val, Some(&fallback_ts))?;
-        }
-    }
-    Ok(())
-}
-
-fn sync_daily_scores_from_progress(
-    conn: &Connection,
-    user_id: &str,
-    progress: &Value,
-    backfill_ts: Option<&str>,
-) -> rusqlite::Result<()> {
-    let Some(daily_map) = progress.get("dailyChallenges").and_then(Value::as_object) else {
-        return Ok(());
-    };
-    let server_now = now_rfc3339();
-    for (date_key, rec) in daily_map {
-        if !is_valid_date_key(date_key) {
-            continue;
-        }
-        if rec.get("status").and_then(Value::as_str) != Some("won") {
-            continue;
-        }
-        let grade = normalize_grade(rec.get("grade").and_then(Value::as_str));
-        let elapsed_seconds = rec
-            .get("elapsedSeconds")
-            .and_then(Value::as_i64)
-            .filter(|&s| (0..=604_800).contains(&s));
-        let moves = rec.get("moves").and_then(Value::as_i64).filter(|&m| m >= 0);
-        let completed_at = match backfill_ts {
-            Some(fb) => rec
-                .get("completedAt")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(fb)
-                .to_string(),
-            None => server_now.clone(),
-        };
-        conn.execute(
-            "
-            INSERT INTO daily_scores (date_key, user_id, grade, elapsed_seconds, moves, completed_at)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-            ON CONFLICT(date_key, user_id) DO UPDATE SET
-                grade = COALESCE(daily_scores.grade, excluded.grade),
-                elapsed_seconds = COALESCE(daily_scores.elapsed_seconds, excluded.elapsed_seconds),
-                moves = COALESCE(daily_scores.moves, excluded.moves)
-            ",
-            params![date_key, user_id, grade, elapsed_seconds, moves, completed_at],
-        )?;
-    }
-    Ok(())
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DailyLeaderboardEntry {
-    pub rank: usize,
-    pub display_name: String,
-    pub grade: Option<String>,
-    pub elapsed_seconds: Option<i64>,
-    pub moves: Option<i64>,
-    pub completed_at: String,
-    pub is_self: bool,
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DailyLeaderboardResponse {
-    pub date_key: String,
-    pub entries: Vec<DailyLeaderboardEntry>,
-    pub my_rank: Option<usize>,
-    pub total_finishers: usize,
-}
-
-pub fn get_daily_leaderboard(
-    conn: &Connection,
-    date_key: &str,
-    viewer_user_id: &str,
-) -> rusqlite::Result<DailyLeaderboardResponse> {
-    let mut stmt = conn.prepare(
-        "
-        SELECT ds.user_id, u.display_name, ds.grade, ds.elapsed_seconds, ds.moves, ds.completed_at
-        FROM daily_scores ds
-        JOIN users u ON u.id = ds.user_id
-        WHERE ds.date_key = ?1
-        ORDER BY ds.completed_at ASC, ds.rowid ASC
-        LIMIT 100
-        ",
-    )?;
-    let rows = stmt.query_map(params![date_key], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, Option<String>>(2)?,
-            row.get::<_, Option<i64>>(3)?,
-            row.get::<_, Option<i64>>(4)?,
-            row.get::<_, String>(5)?,
-        ))
-    })?;
-    let mut entries = Vec::new();
-    let mut my_rank = None;
-    for (idx, row) in rows.enumerate() {
-        let (uid, display_name, grade, elapsed_seconds, moves, completed_at) = row?;
-        let rank = idx + 1;
-        let is_self = uid == viewer_user_id;
-        if is_self {
-            my_rank = Some(rank);
-        }
-        entries.push(DailyLeaderboardEntry {
-            rank,
-            display_name,
-            grade,
-            elapsed_seconds,
-            moves,
-            completed_at,
-            is_self,
-        });
-    }
-    let total_finishers: usize = conn.query_row(
-        "SELECT COUNT(*) FROM daily_scores WHERE date_key = ?1",
-        params![date_key],
-        |row| row.get::<_, i64>(0).map(|n| n.max(0) as usize),
-    )?;
-    Ok(DailyLeaderboardResponse {
-        date_key: date_key.to_string(),
-        entries,
-        my_rank,
-        total_finishers,
-    })
 }
 
 pub fn create_user(
@@ -410,7 +241,6 @@ pub fn put_progress(
         ",
         params![user_id, serialized, updated_at],
     )?;
-    sync_daily_scores_from_progress(conn, user_id, &final_val, None)?;
     Ok(final_val)
 }
 
@@ -420,14 +250,12 @@ pub fn default_progress_json() -> Value {
         "schemaVersion": 1,
         "currentLevelId": "level-01",
         "levels": {},
-        "dailyChallenges": {},
         "settings": {
             "speedMultiplier": 1,
             "soundEnabled": true,
             "graphicsQuality": "normal"
         },
         "activeSession": null,
-        "activeDailySession": null,
         "updatedAt": now
     })
 }
@@ -575,45 +403,6 @@ pub fn merge_level_record(existing: &Value, incoming: &Value) -> Value {
     Value::Object(out)
 }
 
-fn daily_status_rank(status: Option<&str>) -> u8 {
-    match status {
-        Some("won" | "lost") => 2,
-        Some("in_progress") => 1,
-        _ => 0,
-    }
-}
-
-fn merge_daily_record(existing: &Value, incoming: &Value) -> Value {
-    let ex_status = existing.get("status").and_then(Value::as_str);
-    let in_status = incoming.get("status").and_then(Value::as_str);
-    let ex_rank = daily_status_rank(ex_status);
-    let in_rank = daily_status_rank(in_status);
-    // Strict 1-try invariant: once finalized, never downgrade back to in_progress.
-    if ex_rank > in_rank {
-        return existing.clone();
-    }
-    if in_rank > ex_rank {
-        return incoming.clone();
-    }
-    // Both finalized: prefer whichever completed earlier (first finalized try wins)
-    if ex_rank == 2 {
-        let ex_done = existing.get("completedAt").and_then(Value::as_str);
-        let in_done = incoming.get("completedAt").and_then(Value::as_str);
-        return if is_newer_iso(ex_done, in_done) && in_done.is_some() {
-            incoming.clone()
-        } else {
-            existing.clone()
-        };
-    }
-    let ex_start = existing.get("startedAt").and_then(Value::as_str);
-    let in_start = incoming.get("startedAt").and_then(Value::as_str);
-    if is_newer_iso(in_start, ex_start) {
-        incoming.clone()
-    } else {
-        existing.clone()
-    }
-}
-
 fn pick_fresher_session(existing: Option<&Value>, incoming: Option<&Value>) -> Value {
     match (
         existing.filter(|v| !v.is_null()),
@@ -664,23 +453,6 @@ pub fn merge_player_progress(existing: &Value, incoming: &Value) -> Value {
         }
     }
 
-    // Merge dailyChallenges monotonically (strict 1-try lock)
-    let mut merged_daily = Map::new();
-    if let Some(map) = existing.get("dailyChallenges").and_then(Value::as_object) {
-        for (k, v) in map {
-            merged_daily.insert(k.clone(), v.clone());
-        }
-    }
-    if let Some(map) = incoming.get("dailyChallenges").and_then(Value::as_object) {
-        for (k, v) in map {
-            let next = match merged_daily.get(k) {
-                Some(prev) => merge_daily_record(prev, v),
-                None => v.clone(),
-            };
-            merged_daily.insert(k.clone(), next);
-        }
-    }
-
     let mut active_session =
         pick_fresher_session(existing.get("activeSession"), incoming.get("activeSession"));
     if let Some(lvl_id) = active_session.get("levelId").and_then(Value::as_str)
@@ -692,22 +464,6 @@ pub fn merge_player_progress(existing: &Value, incoming: &Value) -> Value {
         && primary.get("activeSession").is_some_and(Value::is_null)
     {
         active_session = Value::Null;
-    }
-
-    let mut active_daily_session = pick_fresher_session(
-        existing.get("activeDailySession"),
-        incoming.get("activeDailySession"),
-    );
-    if let Some(lvl_id) = active_daily_session.get("levelId").and_then(Value::as_str)
-        && let Some(date_key) = lvl_id.strip_prefix("daily-")
-        && daily_status_rank(
-            merged_daily
-                .get(date_key)
-                .and_then(|r| r.get("status"))
-                .and_then(Value::as_str),
-        ) == 2
-    {
-        active_daily_session = Value::Null;
     }
 
     let settings = primary
@@ -732,10 +488,8 @@ pub fn merge_player_progress(existing: &Value, incoming: &Value) -> Value {
         "schemaVersion": 1,
         "currentLevelId": current_level_id,
         "levels": Value::Object(merged_levels),
-        "dailyChallenges": Value::Object(merged_daily),
         "settings": settings,
         "activeSession": active_session,
-        "activeDailySession": active_daily_session,
         "updatedAt": updated_at
     })
 }

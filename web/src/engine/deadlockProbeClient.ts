@@ -1,7 +1,6 @@
 import * as wasmPkg from '../wasm-pkg/bus_engine';
 import type { GameState, LevelDefinition, PuzzleEngine } from './types';
 import type {
-  DailyGenerateWorkerResponse,
   DeadlockWorkerRequest,
   DeadlockWorkerResponse,
   EndlessGenerateWorkerResponse,
@@ -51,13 +50,6 @@ interface PendingEndlessRequest {
   reject: (err: Error) => void;
 }
 
-interface PendingDailyRequest {
-  reqId: number;
-  dateYmd: number;
-  resolve: (level: LevelDefinition) => void;
-  reject: (err: Error) => void;
-}
-
 function rollRandomEndlessSeed(): number {
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
     const buf = new Uint32Array(1);
@@ -84,8 +76,6 @@ export class DeadlockProbeClient {
   private pendingHint: PendingHint | null = null;
 
   private pendingEndlessByReqId = new Map<number, PendingEndlessRequest>();
-  private dailyCache = new Map<number, LevelDefinition>();
-  private pendingDailyByReqId = new Map<number, PendingDailyRequest>();
 
   private ensureWorker(): Worker | null {
     if (this.disposed || this.workerUnavailable) {
@@ -123,10 +113,6 @@ export class DeadlockProbeClient {
 
     if (data.type === 'endless_result') {
       this.handleEndlessWorkerMessage(data);
-      return;
-    }
-    if (data.type === 'daily_result') {
-      this.handleDailyWorkerMessage(data);
       return;
     }
     if (data.type === 'hint_result') {
@@ -189,36 +175,6 @@ export class DeadlockProbeClient {
     return JSON.parse(generateFn(levelOrder, randomSeed)) as LevelDefinition;
   }
 
-  private handleDailyWorkerMessage(data: DailyGenerateWorkerResponse): void {
-    const req = this.pendingDailyByReqId.get(data.reqId);
-    if (!req) {
-      return;
-    }
-    this.pendingDailyByReqId.delete(data.reqId);
-
-    if (data.level && !data.error) {
-      this.dailyCache.set(req.dateYmd, data.level);
-      req.resolve(data.level);
-      return;
-    }
-
-    void this.generateDailyFallback(req.dateYmd).then(req.resolve, req.reject);
-  }
-
-  private async generateDailyFallback(dateYmd: number): Promise<LevelDefinition> {
-    const cached = this.dailyCache.get(dateYmd);
-    if (cached) return cached;
-    await loadWasmEngine();
-    const generateDailyFn = (
-      wasmPkg as unknown as {
-        wasm_generate_daily_level: (ymd: number) => string;
-      }
-    ).wasm_generate_daily_level;
-    const level = JSON.parse(generateDailyFn(dateYmd)) as LevelDefinition;
-    this.dailyCache.set(dateYmd, level);
-    return level;
-  }
-
   private handleHintWorkerMessage(data: HintWorkerResponse): void {
     const pending = this.pendingHint;
     if (!pending || data.reqId !== this.activeHintReqId || data.reqId !== pending.reqId) {
@@ -279,18 +235,6 @@ export class DeadlockProbeClient {
       );
     } else {
       this.pendingHint = null;
-    }
-
-    if (this.pendingDailyByReqId.size > 0) {
-      const pendingDaily = Array.from(this.pendingDailyByReqId.values());
-      this.pendingDailyByReqId.clear();
-      for (const req of pendingDaily) {
-        if (this.disposed) {
-          req.reject(new Error('DeadlockProbeClient disposed'));
-        } else {
-          void this.generateDailyFallback(req.dateYmd).then(req.resolve, req.reject);
-        }
-      }
     }
 
     if (this.pendingEndlessByReqId.size > 0) {
@@ -439,45 +383,7 @@ export class DeadlockProbeClient {
   }
 
   /**
-   * Deterministically generates the global Daily Challenge level for UTC `YYYYMMDD`.
-   */
-  generateDailyLevel(dateYmd: number): Promise<LevelDefinition> {
-    const cached = this.dailyCache.get(dateYmd);
-    if (cached) {
-      return Promise.resolve(cached);
-    }
-    if (this.disposed) {
-      return Promise.reject(new Error('DeadlockProbeClient disposed'));
-    }
-
-    const worker = this.ensureWorker();
-    if (!worker) {
-      return this.generateDailyFallback(dateYmd);
-    }
-
-    return new Promise<LevelDefinition>((resolve, reject) => {
-      const reqId = this.nextReqId++;
-      this.pendingDailyByReqId.set(reqId, {
-        reqId,
-        dateYmd,
-        resolve,
-        reject,
-      });
-      try {
-        const message: DeadlockWorkerRequest = {
-          type: 'generate_daily',
-          reqId,
-          dateYmd,
-        };
-        worker.postMessage(message);
-      } catch {
-        this.handleWorkerFailure();
-      }
-    });
-  }
-
-  /**
-   * Generates a freshly randomized, solver-verified endless level for `levelOrder >= 101` on demand.
+   * Generates a freshly randomized, solver-verified endless level for `levelOrder >= 301` on demand.
    */
   generateEndlessLevel(levelOrder: number, randomSeed?: number): Promise<LevelDefinition> {
     if (this.disposed) {
@@ -522,10 +428,6 @@ export class DeadlockProbeClient {
       req.reject(new Error('DeadlockProbeClient disposed'));
     }
     this.pendingEndlessByReqId.clear();
-    for (const req of this.pendingDailyByReqId.values()) {
-      req.reject(new Error('DeadlockProbeClient disposed'));
-    }
-    this.pendingDailyByReqId.clear();
     if (this.worker) {
       this.worker.terminate();
       this.worker = null;

@@ -16,12 +16,6 @@ export interface EndlessGenerateWorkerRequest {
   randomSeed?: number;
 }
 
-export interface DailyGenerateWorkerRequest {
-  type: 'generate_daily';
-  reqId: number;
-  dateYmd: number;
-}
-
 export interface HintWorkerRequest {
   type: 'hint';
   reqId: number;
@@ -32,7 +26,6 @@ export interface HintWorkerRequest {
 export type DeadlockWorkerRequest =
   | DeadlockProbeWorkerRequest
   | EndlessGenerateWorkerRequest
-  | DailyGenerateWorkerRequest
   | HintWorkerRequest;
 
 export interface DeadlockProbeWorkerResponse {
@@ -51,14 +44,6 @@ export interface EndlessGenerateWorkerResponse {
   error?: string;
 }
 
-export interface DailyGenerateWorkerResponse {
-  type: 'daily_result';
-  reqId: number;
-  dateYmd: number;
-  level?: LevelDefinition;
-  error?: string;
-}
-
 export interface HintWorkerResponse {
   type: 'hint_result';
   reqId: number;
@@ -71,7 +56,6 @@ export interface HintWorkerResponse {
 export type DeadlockWorkerResponse =
   | DeadlockProbeWorkerResponse
   | EndlessGenerateWorkerResponse
-  | DailyGenerateWorkerResponse
   | HintWorkerResponse;
 
 interface WorkerScopeLike {
@@ -116,35 +100,6 @@ workerScope.onmessage = async (event: MessageEvent<DeadlockWorkerRequest>) => {
         type: 'endless_result',
         reqId,
         levelOrder,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-    return;
-  }
-
-  if (payload.type === 'generate_daily') {
-    const { reqId, dateYmd } = payload;
-    try {
-      await getWorkerEngine();
-      const generateDailyFn = (
-        wasmPkg as unknown as {
-          wasm_generate_daily_level: (ymd: number) => string;
-        }
-      ).wasm_generate_daily_level;
-      const raw = generateDailyFn(dateYmd);
-      const level = JSON.parse(raw) as LevelDefinition;
-      workerScope.postMessage({
-        type: 'daily_result',
-        reqId,
-        dateYmd,
-        level,
-      });
-    } catch (err: unknown) {
-      enginePromise = null;
-      workerScope.postMessage({
-        type: 'daily_result',
-        reqId,
-        dateYmd,
         error: err instanceof Error ? err.message : String(err),
       });
     }

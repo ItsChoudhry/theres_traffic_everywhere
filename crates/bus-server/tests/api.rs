@@ -205,12 +205,8 @@ async fn progress_monotonic_merge_and_replace() {
         "levels": {
             "level-01": { "completed": true, "bestMoves": 10, "pureClear": true, "bestGrade": "A+", "updatedAt": "2026-12-17T10:00:00Z" }
         },
-        "dailyChallenges": {
-            "2026-12-17": { "dateKey": "2026-12-17", "status": "won", "moves": 16, "grade": "A", "startedAt": "2026-12-17T09:00:00Z", "completedAt": "2026-12-17T09:05:00Z" }
-        },
         "settings": { "speedMultiplier": 1, "soundEnabled": true, "graphicsQuality": "normal" },
         "activeSession": null,
-        "activeDailySession": null,
         "updatedAt": "2026-12-17T10:00:00Z"
     });
     app.clone()
@@ -231,12 +227,8 @@ async fn progress_monotonic_merge_and_replace() {
             "level-01": { "completed": true, "bestMoves": 22, "pureClear": false, "bestGrade": "C", "updatedAt": "2026-12-17T11:00:00Z" },
             "level-02": { "completed": true, "bestMoves": 14, "pureClear": true, "bestGrade": "A", "updatedAt": "2026-12-17T11:00:00Z" }
         },
-        "dailyChallenges": {
-            "2026-12-17": { "dateKey": "2026-12-17", "status": "in_progress", "moves": null, "startedAt": "2026-12-17T09:00:00Z" }
-        },
         "settings": { "speedMultiplier": 2, "soundEnabled": false, "graphicsQuality": "low" },
         "activeSession": null,
-        "activeDailySession": null,
         "updatedAt": "2026-12-17T11:00:00Z"
     });
     let res = app
@@ -254,17 +246,14 @@ async fn progress_monotonic_merge_and_replace() {
     assert_eq!(merged["levels"]["level-01"]["bestGrade"], "A+");
     assert_eq!(merged["levels"]["level-01"]["bestMoves"], 10);
     assert_eq!(merged["levels"]["level-02"]["bestGrade"], "A");
-    assert_eq!(merged["dailyChallenges"]["2026-12-17"]["status"], "won");
 
     // Explicit replace (Reset Cleared Levels)
     let reset = json!({
         "schemaVersion": 1,
         "currentLevelId": "level-01",
         "levels": {},
-        "dailyChallenges": {},
         "settings": { "speedMultiplier": 1, "soundEnabled": true, "graphicsQuality": "normal" },
         "activeSession": null,
-        "activeDailySession": null,
         "updatedAt": "2026-12-17T12:00:00Z"
     });
     let res = app
@@ -347,193 +336,4 @@ async fn change_pin_verifies_current_and_updates_login() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-}
-
-#[tokio::test]
-async fn daily_leaderboard_orders_by_first_clear_with_grade_and_time() {
-    let app = test_app();
-
-    // Unauthenticated -> 401
-    let res = app
-        .clone()
-        .oneshot(
-            Request::get("/api/v1/daily/2026-12-18/leaderboard")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-
-    // Register 3 players: Alice, Bob, Carol
-    let mut cookies = Vec::new();
-    for (name, pin) in [("Alice", "1234"), ("Bob", "2345"), ("Carol", "3456")] {
-        let res = app
-            .clone()
-            .oneshot(
-                Request::post("/api/v1/auth/register")
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(json!({ "name": name, "pin": pin }).to_string()))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::CREATED);
-        cookies.push(extract_cookie_pair(&res));
-    }
-    let (alice_cookie, bob_cookie, carol_cookie) = (&cookies[0], &cookies[1], &cookies[2]);
-
-    // Invalid date_key -> 400
-    let res = app
-        .clone()
-        .oneshot(
-            Request::get("/api/v1/daily/not-a-date/leaderboard")
-                .header(header::COOKIE, alice_cookie)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
-
-    // Alice finishes first (grade A, 245s, 48 moves)
-    let alice_prog = json!({
-        "schemaVersion": 1,
-        "currentLevelId": "level-01",
-        "levels": {},
-        "dailyChallenges": {
-            "2026-12-18": {
-                "dateKey": "2026-12-18",
-                "status": "won",
-                "moves": 48,
-                "grade": "A",
-                "elapsedSeconds": 245,
-                "startedAt": "2026-12-18T10:00:00Z",
-                "completedAt": "2026-12-18T10:04:05Z"
-            }
-        },
-        "settings": { "speedMultiplier": 1, "soundEnabled": true, "graphicsQuality": "normal" },
-        "activeSession": null,
-        "updatedAt": "2026-12-18T10:04:05Z"
-    });
-    let res = app
-        .clone()
-        .oneshot(
-            Request::put("/api/v1/progress")
-                .header(header::COOKIE, alice_cookie)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(alice_prog.to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-
-    // Bob finishes second (grade A+, 180s, 41 moves)
-    let bob_prog = json!({
-        "schemaVersion": 1,
-        "currentLevelId": "level-01",
-        "levels": {},
-        "dailyChallenges": {
-            "2026-12-18": {
-                "dateKey": "2026-12-18",
-                "status": "won",
-                "moves": 41,
-                "grade": "A+",
-                "elapsedSeconds": 180,
-                "startedAt": "2026-12-18T10:10:00Z",
-                "completedAt": "2026-12-18T10:13:00Z"
-            }
-        },
-        "settings": { "speedMultiplier": 1, "soundEnabled": true, "graphicsQuality": "normal" },
-        "activeSession": null,
-        "updatedAt": "2026-12-18T10:13:00Z"
-    });
-    let res = app
-        .clone()
-        .oneshot(
-            Request::put("/api/v1/progress")
-                .header(header::COOKIE, bob_cookie)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(bob_prog.to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-
-    // Carol loses today's daily -> must NOT appear on finishers leaderboard
-    let carol_prog = json!({
-        "schemaVersion": 1,
-        "currentLevelId": "level-01",
-        "levels": {},
-        "dailyChallenges": {
-            "2026-12-18": {
-                "dateKey": "2026-12-18",
-                "status": "lost",
-                "moves": 19,
-                "startedAt": "2026-12-18T10:05:00Z",
-                "completedAt": "2026-12-18T10:07:00Z"
-            }
-        },
-        "settings": { "speedMultiplier": 1, "soundEnabled": true, "graphicsQuality": "normal" },
-        "activeSession": null,
-        "updatedAt": "2026-12-18T10:07:00Z"
-    });
-    let res = app
-        .clone()
-        .oneshot(
-            Request::put("/api/v1/progress")
-                .header(header::COOKIE, carol_cookie)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(carol_prog.to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-
-    // Re-syncing Alice later must preserve her #1 spot!
-    let res = app
-        .clone()
-        .oneshot(
-            Request::put("/api/v1/progress")
-                .header(header::COOKIE, alice_cookie)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(alice_prog.to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-
-    // Fetch leaderboard as Bob -> Alice #1, Bob #2 (isSelf: true)
-    let res = app
-        .oneshot(
-            Request::get("/api/v1/daily/2026-12-18/leaderboard")
-                .header(header::COOKIE, bob_cookie)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    let board = read_json(res).await;
-    assert_eq!(board["dateKey"], "2026-12-18");
-    assert_eq!(board["totalFinishers"], 2);
-    assert_eq!(board["myRank"], 2);
-    let entries = board["entries"].as_array().unwrap();
-    assert_eq!(entries.len(), 2);
-    assert_eq!(entries[0]["rank"], 1);
-    assert_eq!(entries[0]["displayName"], "Alice");
-    assert_eq!(entries[0]["grade"], "A");
-    assert_eq!(entries[0]["elapsedSeconds"], 245);
-    assert_eq!(entries[0]["moves"], 48);
-    assert_eq!(entries[0]["isSelf"], false);
-    assert_eq!(entries[1]["rank"], 2);
-    assert_eq!(entries[1]["displayName"], "Bob");
-    assert_eq!(entries[1]["grade"], "A+");
-    assert_eq!(entries[1]["elapsedSeconds"], 180);
-    assert_eq!(entries[1]["moves"], 41);
-    assert_eq!(entries[1]["isSelf"], true);
 }

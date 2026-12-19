@@ -6,9 +6,7 @@ pub mod types;
 pub mod validator;
 pub mod wasm;
 
-pub use endless::{
-    generate_daily_level, generate_endless_level, generate_endless_level_with_seed,
-};
+pub use endless::{generate_endless_level, generate_endless_level_with_seed};
 pub use engine::{apply_action, get_pullable_pin_ids, get_unblocked_vehicle_ids, init_level};
 pub use solver::{solve_from_state, solve_level};
 pub use types::*;
@@ -1932,48 +1930,6 @@ mod tests {
     }
 
     #[test]
-    fn daily_challenge_generator_is_globally_deterministic_and_solvable() {
-        use std::collections::HashSet;
-
-        assert_eq!(generate_daily_level(20261216), generate_daily_level(20261216));
-
-        let mut seen_regions = HashSet::new();
-        let mut seen_shapes = HashSet::new();
-        for day in 1..=14u32 {
-            let ymd = 20261200 + day;
-            let lvl = generate_daily_level(ymd);
-            assert_eq!(lvl.id, format!("daily-2026-12-{day:02}"));
-            assert_eq!(lvl.order, 0);
-            let main_pax: usize = lvl.passenger_runs.iter().map(|r| r.count as usize).sum();
-            let target_loop_cap: usize = match lvl.track_shape {
-                TrackShape::Oval => 104,
-                _ => 136,
-            };
-            let expected_loop_cap = (target_loop_cap.min(main_pax).max(32) / 4) * 4;
-            assert_eq!(
-                lvl.loop_capacity, expected_loop_cap,
-                "daily {ymd} ({:?}) loop_capacity mismatch",
-                lvl.track_shape
-            );
-            assert_eq!(
-                lvl.boosters.extra_bay as usize, lvl.max_extra_bays,
-                "daily {ymd} must grant extra_bay == max_extra_bays"
-            );
-            assert!(validate_level(&lvl).valid, "daily {ymd} failed validation");
-            assert!(
-                solve_level(&lvl, 25_000).solvable,
-                "daily {ymd} failed solvability"
-            );
-            if let Some(r) = lvl.region_theme {
-                seen_regions.insert(r);
-            }
-            seen_shapes.insert(format!("{:?}", lvl.track_shape));
-        }
-        assert!(seen_regions.len() >= 4, "expected daily challenges to span regions");
-        assert!(seen_shapes.len() >= 4, "expected daily challenges to span track shapes");
-    }
-
-    #[test]
     fn validator_rejects_perpendicular_garage_blocker() {
         let level = LevelDefinition {
             schema_version: 1,
@@ -2981,11 +2937,11 @@ mod tests {
     }
 
     #[test]
-    fn endless_and_daily_pull_pins_always_start_locked_and_clamps_use_rope_anchors() {
+    fn endless_pull_pins_always_start_locked_and_clamps_use_rope_anchors() {
         let mut saw_pin = 0usize;
         let mut saw_rope = 0usize;
         let mut saw_cand = 0usize;
-        for order in 301..=325u32 {
+        for order in 301..=335u32 {
             let lvl = generate_endless_level(order);
             assert!(validate_level(&lvl).valid, "endless {order} invalid");
             if lvl.vehicles.len() != 38 || !lvl.pull_pins.is_empty() || !lvl.clamps.is_empty() || !lvl.lift_platforms.is_empty() {
@@ -3008,27 +2964,8 @@ mod tests {
                 );
             }
         }
-        for day in 1..=20u32 {
-            let lvl = generate_daily_level(20261200 + day);
-            assert!(validate_level(&lvl).valid, "daily {day} invalid");
-            if lvl.vehicles.len() != 38 || !lvl.pull_pins.is_empty() || !lvl.clamps.is_empty() || !lvl.lift_platforms.is_empty() {
-                saw_cand += 1;
-            }
-            if !lvl.pull_pins.is_empty() {
-                saw_pin += 1;
-                let st = init_level(&lvl);
-                assert!(
-                    get_pullable_pin_ids(&st).is_empty(),
-                    "daily {day} has Turn-1 pullable pin!"
-                );
-            }
-            for c in &lvl.clamps {
-                saw_rope += 1;
-                assert!(c.anchor_vehicle_ids.len() >= 2);
-            }
-        }
-        assert!(saw_cand >= 40, "Expected procedural endless/daily candidates, got {saw_cand}/45");
-        assert!(saw_rope > 0, "Expected rope-tether clamps in endless/daily sample (cand={saw_cand} pin={saw_pin})");
-        assert!(saw_pin > 0, "Expected locked pull-pins in endless/daily sample (cand={saw_cand} rope={saw_rope})");
+        assert!(saw_cand >= 30, "Expected procedural endless candidates, got {saw_cand}/35");
+        assert!(saw_rope > 0, "Expected rope-tether clamps in endless sample (cand={saw_cand} pin={saw_pin})");
+        assert!(saw_pin > 0, "Expected locked pull-pins in endless sample (cand={saw_cand} rope={saw_rope})");
     }
 }

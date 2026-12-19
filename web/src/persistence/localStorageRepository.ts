@@ -6,7 +6,6 @@ import {
   type ActiveSessionSnapshot,
   type AuthSession,
   type BayGrade,
-  type DailyChallengeRecord,
   type LevelRecord,
   type PlayerProgress,
   type PlayerSettings,
@@ -118,44 +117,24 @@ export class LocalStorageRepository implements ProgressRepository {
           bestGrade: normalizeBayGrade(rec.bestGrade),
         };
       }
-      const normalizedDaily: Record<string, DailyChallengeRecord> = {};
-      if (parsed.dailyChallenges && typeof parsed.dailyChallenges === 'object') {
-        for (const [dateKey, rec] of Object.entries(parsed.dailyChallenges)) {
-          if (!rec || typeof rec !== 'object') continue;
-          const status =
-            rec.status === 'won' || rec.status === 'lost' || rec.status === 'in_progress'
-              ? rec.status
-              : 'in_progress';
-          normalizedDaily[dateKey] = {
-            dateKey,
-            status,
-            moves: typeof rec.moves === 'number' ? rec.moves : null,
-            grade: normalizeBayGrade(rec.grade),
-            elapsedSeconds:
-              typeof rec.elapsedSeconds === 'number' && Number.isFinite(rec.elapsedSeconds)
-                ? Math.max(0, Math.floor(rec.elapsedSeconds))
-                : null,
-            startedAt:
-              typeof rec.startedAt === 'string' ? rec.startedAt : new Date().toISOString(),
-            completedAt: typeof rec.completedAt === 'string' ? rec.completedAt : undefined,
-          };
-        }
-      }
+      const rawCurrentId =
+        typeof parsed.currentLevelId === 'string' && !parsed.currentLevelId.startsWith('daily-')
+          ? parsed.currentLevelId
+          : this.defaultLevelId;
+      const rawSession =
+        parsed.activeSession && !parsed.activeSession.levelId.startsWith('daily-')
+          ? parsed.activeSession
+          : null;
       const loaded: PlayerProgress = {
         schemaVersion: 1,
-        currentLevelId:
-          typeof parsed.currentLevelId === 'string'
-            ? parsed.currentLevelId
-            : this.defaultLevelId,
+        currentLevelId: rawCurrentId,
         levels: normalizedLevels,
-        dailyChallenges: normalizedDaily,
         settings: {
           speedMultiplier: parsed.settings?.speedMultiplier === 2 ? 2 : 1,
           soundEnabled: parsed.settings?.soundEnabled ?? true,
           graphicsQuality: normalizeGraphicsQuality(parsed.settings?.graphicsQuality),
         },
-        activeSession: parsed.activeSession ?? null,
-        activeDailySession: parsed.activeDailySession ?? null,
+        activeSession: rawSession,
         updatedAt:
           typeof parsed.updatedAt === 'string'
             ? parsed.updatedAt
@@ -202,46 +181,6 @@ export class LocalStorageRepository implements ProgressRepository {
     return next;
   }
 
-  async recordDailyChallenge(record: DailyChallengeRecord): Promise<PlayerProgress> {
-    const current = this.cachedProgress ?? (await this.loadProgress());
-    const existing = current.dailyChallenges[record.dateKey];
-    // Strict 1-try invariant: once a day is finalized as 'won' or 'lost', never reopen it.
-    if (existing && (existing.status === 'won' || existing.status === 'lost')) {
-      return current;
-    }
-    const nowIso = new Date().toISOString();
-    const isFinal = record.status === 'won' || record.status === 'lost';
-    const merged: DailyChallengeRecord = {
-      dateKey: record.dateKey,
-      status: record.status,
-      moves: record.moves,
-      grade: normalizeBayGrade(record.grade),
-      elapsedSeconds:
-        typeof record.elapsedSeconds === 'number' && Number.isFinite(record.elapsedSeconds)
-          ? Math.max(0, Math.floor(record.elapsedSeconds))
-          : (existing?.elapsedSeconds ?? null),
-      startedAt: existing?.startedAt ?? record.startedAt ?? nowIso,
-      completedAt: isFinal ? (record.completedAt ?? nowIso) : undefined,
-    };
-    const dailyId = `daily-${record.dateKey}`;
-    const next: PlayerProgress = {
-      ...current,
-      dailyChallenges: {
-        ...current.dailyChallenges,
-        [record.dateKey]: merged,
-      },
-      activeSession:
-        isFinal && current.activeSession?.levelId === dailyId ? null : current.activeSession,
-      activeDailySession:
-        isFinal && current.activeDailySession?.levelId === dailyId
-          ? null
-          : current.activeDailySession ?? null,
-      updatedAt: nowIso,
-    };
-    await this.saveProgress(next);
-    return next;
-  }
-
   async saveActiveSession(
     session: ActiveSessionSnapshot | null,
   ): Promise<PlayerProgress> {
@@ -252,18 +191,10 @@ export class LocalStorageRepository implements ProgressRepository {
       ? { ...session, past: session.past.slice(-10) }
       : null;
 
-    const isDailySession = Boolean(
-      trimmedSession && /^daily-\d{4}-\d{2}-\d{2}$/.test(trimmedSession.levelId),
-    );
     const next: PlayerProgress = {
       ...current,
-      currentLevelId: isDailySession
-        ? current.currentLevelId
-        : (trimmedSession?.levelId ?? current.currentLevelId),
-      activeSession: isDailySession ? current.activeSession : trimmedSession,
-      activeDailySession: isDailySession
-        ? trimmedSession
-        : (current.activeDailySession ?? null),
+      currentLevelId: trimmedSession?.levelId ?? current.currentLevelId,
+      activeSession: trimmedSession,
       updatedAt: nowIso,
     };
     this.cachedProgress = next;

@@ -1,8 +1,6 @@
 use wasm_bindgen::prelude::*;
 
-use crate::endless::{
-    generate_daily_level, generate_endless_level, generate_endless_level_with_seed,
-};
+use crate::endless::{generate_endless_level, generate_endless_level_with_seed};
 use crate::engine::{apply_action, get_pullable_pin_ids, get_unblocked_vehicle_ids, init_level};
 use crate::solver::{solve_from_state, solve_level};
 use crate::types::{GameAction, GameState, LevelDefinition};
@@ -80,13 +78,6 @@ pub fn wasm_generate_endless_level(
         Some(seed) => generate_endless_level_with_seed(level_order, seed as u64),
         None => generate_endless_level(level_order),
     };
-    serde_json::to_string(&level).map_err(to_js_err)
-}
-
-/// Generate the globally deterministic Daily Challenge `LevelDefinition` for a UTC `YYYYMMDD` date.
-#[wasm_bindgen]
-pub fn wasm_generate_daily_level(date_yyyymmdd: u32) -> Result<String, JsValue> {
-    let level = generate_daily_level(date_yyyymmdd);
     serde_json::to_string(&level).map_err(to_js_err)
 }
 

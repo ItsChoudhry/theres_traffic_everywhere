@@ -125,7 +125,6 @@ describe('LocalStorageRepository', () => {
       schemaVersion: 1,
       currentLevelId: 'level-01',
       levels: {},
-      dailyChallenges: before.dailyChallenges,
       settings: before.settings,
       activeSession: null,
       updatedAt: new Date().toISOString(),
@@ -171,41 +170,5 @@ describe('LocalStorageRepository', () => {
     storage.setItem(PROGRESS_STORAGE_KEY, JSON.stringify(raw));
     const migrated = await new LocalStorageRepository({ storage }).loadProgress();
     expect(migrated.settings.graphicsQuality).toBe('normal');
-  });
-
-  it('enforces 1-try daily challenge persistence and never reopens finalized days', async () => {
-    const storage = createMemoryStorage();
-    const repo = new LocalStorageRepository({ storage });
-
-    const started = await repo.recordDailyChallenge({
-      dateKey: '2026-12-16',
-      status: 'in_progress',
-      moves: 0,
-      startedAt: '2026-12-16T10:00:00.000Z',
-    });
-    expect(started.dailyChallenges['2026-12-16']?.status).toBe('in_progress');
-
-    const won = await repo.recordDailyChallenge({
-      dateKey: '2026-12-16',
-      status: 'won',
-      moves: 34,
-      grade: 'A+',
-      startedAt: '2026-12-16T10:00:00.000Z',
-    });
-    expect(won.dailyChallenges['2026-12-16']?.status).toBe('won');
-    expect(won.dailyChallenges['2026-12-16']?.grade).toBe('A+');
-
-    // Attempt to reset the finalized day back to in_progress is ignored
-    const afterAttempt = await repo.recordDailyChallenge({
-      dateKey: '2026-12-16',
-      status: 'in_progress',
-      moves: 0,
-      startedAt: '2026-12-16T11:00:00.000Z',
-    });
-    expect(afterAttempt.dailyChallenges['2026-12-16']?.status).toBe('won');
-
-    const reloaded = await new LocalStorageRepository({ storage }).loadProgress();
-    expect(reloaded.dailyChallenges['2026-12-16']?.status).toBe('won');
-    expect(reloaded.dailyChallenges['2026-12-16']?.moves).toBe(34);
   });
 });
